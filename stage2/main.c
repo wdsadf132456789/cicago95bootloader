@@ -1209,6 +1209,8 @@ void stage2_entry(uint8_t boot_drive) {
     serial_putc("0123456789ABCDEF"[(boot_drive >> 4) & 0x0F]);
     serial_putc("0123456789ABCDEF"[boot_drive & 0x0F]);
     serial_puts("\n");
+    if (boot_drive != 0x80)
+        serial_puts("[WARN] boot_drive != 0x80; stage2 reads primary master\n");
 
     /* ---- Phase 1: TSC calibration ---- */
     vga_text_puts("Calibrating TSC...\n", white);
@@ -1322,6 +1324,14 @@ void stage2_entry(uint8_t boot_drive) {
     vga_text_puts("  Drives found: ", green);
     print_uint64(drives, green);
     vga_text_puts("\n", green);
+
+    if (drives == 0) {
+        serial_puts("[ERR] No legacy ATA drive detected at 0x1F0/0x170\n");
+        serial_puts("[ERR] Stage2 disk loader does not support AHCI-only controllers\n");
+        serial_puts("[ERR] Use PIIX3 PATA / legacy IDE for q35 BIOS boots\n");
+        vga_text_puts("Unsupported AHCI-only disk controller\n", red);
+        while (1) __asm__ volatile("hlt");
+    }
 
     /* ---- Phase 8.5: PCI Bus Enumeration ---- */
     vga_text_puts("Enumerating PCI bus...\n", white);

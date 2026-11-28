@@ -119,80 +119,128 @@ void console_puts(const char *s, uint8_t color) {
     }
 }
 
-static void print_unsigned(uint64_t val, uint8_t color) {
-    char buf[21];
-    int i = 20;
-    buf[i] = '\0';
+static uint32_t format_unsigned(uint64_t val, char *buf, uint32_t cap,
+                                uint32_t base, int upper) {
+    char tmp[21];
+    uint32_t n = 0;
     do {
-        buf[--i] = '0' + (val % 10);
-        val /= 10;
-    } while (val > 0);
-    console_puts(buf + i, color);
+        uint32_t digit = (uint32_t)(val % base);
+        tmp[n++] = digit < 10 ? (char)('0' + digit)
+                              : (char)((upper ? 'A' : 'a') + digit - 10);
+        val /= base;
+    } while (val > 0 && n < sizeof(tmp));
+
+    if (n > cap - 1) n = cap - 1;
+    for (uint32_t i = 0; i < n; i++) buf[i] = tmp[n - 1 - i];
+    buf[n] = '\0';
+    return n;
 }
 
-static void print_hex(uint64_t val, uint8_t color) {
-    char buf[17];
-    int i = 16;
-    buf[i] = '\0';
-    do {
-        uint8_t nibble = val & 0xF;
-        buf[--i] = nibble < 10 ? '0' + nibble : 'a' + nibble - 10;
-        val >>= 4;
-    } while (val > 0);
-    console_puts(buf + i, color);
-}
-
-static void print_signed(int64_t val, uint8_t color) {
+static uint32_t format_signed(int64_t val, char *buf, uint32_t cap) {
+    uint32_t n = 0;
     if (val < 0) {
-        console_putc('-', color);
-        val = -val;
+        if (cap < 2) return 0;
+        buf[n++] = '-';
+        uint64_t mag = (uint64_t)(-(val + 1)) + 1;
+        n += format_unsigned(mag, buf + n, cap - n, 10, 0);
+    } else {
+        n = format_unsigned((uint64_t)val, buf, cap, 10, 0);
     }
-    print_unsigned((uint64_t)val, color);
+    return n;
+}
+
+static void print_padded(const char *text, uint32_t len, uint32_t width,
+                         int left_align, int zero_pad, uint8_t color) {
+    uint32_t pad = width > len ? width - len : 0;
+    if (pad > 64) pad = 64;
+
+    if (!left_align && zero_pad && text[0] == '-') {
+        console_putc('-', color);
+        text++;
+        len--;
+        for (uint32_t i = 0; i < pad; i++) console_putc('0', color);
+        console_puts(text, color);
+        return;
+    }
+
+    if (!left_align) {
+        for (uint32_t i = 0; i < pad; i++)
+            console_putc(zero_pad ? '0' : ' ', color);
+    }
+    console_puts(text, color);
+    if (left_align) {
+        for (uint32_t i = 0; i < pad; i++) console_putc(' ', color);
+    }
 }
 
 void console_vprintf(const char *fmt, va_list args) {
     uint8_t color = current_color;
     while (*fmt) {
-        if (*fmt == '%') {
-            fmt++;
-            switch (*fmt) {
-                case 's': {
-                    const char *s = __builtin_va_arg(args, const char *);
-                    if (!s) s = "(null)";
-                    console_puts(s, color);
-                    break;
-                }
-                case 'd': {
-                    int64_t v = __builtin_va_arg(args, int64_t);
-                    print_signed(v, color);
-                    break;
-                }
-                case 'u': {
-                    uint64_t v = __builtin_va_arg(args, uint64_t);
-                    print_unsigned(v, color);
-                    break;
-                }
-                case 'x': {
-                    uint64_t v = __builtin_va_arg(args, uint64_t);
-                    print_hex(v, color);
-                    break;
-                }
-                case 'c': {
-                    int c = __builtin_va_arg(args, int);
-                    console_putc((char)c, color);
-                    break;
-                }
-                case '%':
-                    console_putc('%', color);
-                    break;
-                default:
-                    console_putc('%', color);
-                    console_putc(*fmt, color);
-                    break;
-            }
-        } else {
-            console_putc(*fmt, color);
+        if (*fmt != '%') {
+            console_putc(*fmt++, color);
+            continue;
         }
+
+        const char *spec_start = ++fmt;
+        int left_align = 0;
+        int zero_pad = 0;
+        while (*fmt == '-' || *fmt == '0') {
+            if (*fmt == '-') left_align = 1;
+            if (*fmt == '0') zero_pad = 1;
+            fmt++;
+        }
+
+        uint32_t width = 0;
+        while (*fmt >= '0' && *fmt <= '9') {
+            if (width < 64) width = width * 10 + (uint32_t)(*fmt - '0');
+            fmt++;
+        }
+        if (width > 64) width = 64;
+
+        char buf[32];
+        const char *text = buf;
+        uint32_t len = 0;
+        switch (*fmt) {
+            case 's': {
+                const char *s = __builtin_va_arg(args, const char *);
+                if (!s) s = "(null)";
+                len = 0;
+                while (s[len]) len++;
+                text = s;
+                break;
+            }
+            case 'd':
+                len = format_signed(__builtin_va_arg(args, int64_t),
+                                    buf, sizeof(buf));
+                break;
+            case 'u':
+                len = format_unsigned(__builtin_va_arg(args, uint64_t),
+                                      buf, sizeof(buf), 10, 0);
+                break;
+            case 'x':
+                len = format_unsigned(__builtin_va_arg(args, uint64_t),
+                                      buf, sizeof(buf), 16, 0);
+                break;
+            case 'c':
+                buf[0] = (char)__builtin_va_arg(args, int);
+                buf[1] = '\0';
+                len = 1;
+                break;
+            case '%':
+                buf[0] = '%';
+                buf[1] = '\0';
+                len = 1;
+                break;
+            default:
+                console_putc('%', color);
+                while (spec_start <= fmt && *spec_start) {
+                    console_putc(*spec_start++, color);
+                }
+                fmt++;
+                continue;
+        }
+
+        print_padded(text, len, width, left_align, zero_pad, color);
         fmt++;
     }
 }

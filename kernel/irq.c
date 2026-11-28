@@ -35,9 +35,11 @@ void irq_init(void) {
     io_wait();
     outb(0xA1, 0x01);
     io_wait();
-    outb(0x21, 0x0);
+    /* Only IRQ0 (timer) and IRQ1 (keyboard) have kernel handlers.  Leave the
+     * remaining lines masked so unhandled devices cannot raise spurious IRQs. */
+    outb(0x21, 0xFC);
     io_wait();
-    outb(0xA1, 0x0);
+    outb(0xA1, 0xFF);
     io_wait();
 }
 

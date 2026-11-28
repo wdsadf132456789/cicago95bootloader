@@ -11,7 +11,7 @@ A from-scratch x86_64 bootloader with an integrated kernel, security suite, and 
 
 **Status:** BETA — Not for production use
 
-**Version:** 0.1.2-Alpha | **Lines:** ~1.4 million | **Target:** x86_64 ring-0 bare-metal
+**Version:** 0.1.5.2 | **Lines:** ~1.4 million | **Target:** x86_64 ring-0 bare-metal
 
 ## Build
 
@@ -75,6 +75,14 @@ sudo dd if=build-cmake/chicago95.bin of=/dev/sdX bs=4M status=progress conv=fsyn
 The firmware boots the stage1 MBR, which loads stage2 from LBA 1 and continues
 through the staged boot chain.
 
+Known-good BIOS configurations:
+
+- `pc` / i440fx with the default PATA controller: supported.
+- `q35` with an explicit PIIX3 PATA / legacy IDE controller: supported.
+- `q35` with the default AHCI controller: not supported by the BIOS stage2
+  loader, which reads disks through legacy ATA PIO at `0x1F0`. Stage2 now
+  stops with an explicit error instead of failing silently.
+
 ### UEFI
 
 Copy the FAT32 image to a USB stick, or mount an existing EFI System Partition
@@ -90,10 +98,12 @@ cp kernel/build/kernel.elf /mnt/esp/KERNEL.ELF
 cp build-cmake/gen/modules/module_*.bin /mnt/esp/   # rename to MODULE0.BIN, MODULE1.BIN, ...
 ```
 
-The UEFI loader reads `KERNEL.ELF` from the ESP root, loads optional
-`MODULEn.BIN` files into low memory, builds the shared `boot_info_t` ABI, sets
-up identity and higher-half page tables, exits boot services, and jumps to the
-same kernel entry point used by the BIOS path. `/proc/cmdline` reports
+The UEFI loader embeds `KERNEL.ELF` and `MODULEn.BIN` directly in
+`BOOTX64.EFI`, so it does not depend on firmware file-system protocols. It
+loads the embedded payloads into low memory, builds the shared `boot_info_t`
+ABI, requests text-mode console output where supported, sets up identity and
+higher-half page tables, exits boot services, and jumps to the same kernel
+entry point used by the BIOS path. `/proc/cmdline` reports
 `loader=Chicago95/UEFI` on this path.
 
 The EFI binary is not Secure Boot signed. Disable Secure Boot or enroll your

@@ -16,6 +16,18 @@
 typedef unsigned long efi_uintn;
 typedef uint64_t efi_status;
 
+typedef struct {
+    uint32_t data1;
+    uint16_t data2;
+    uint16_t data3;
+    uint8_t data4[8];
+} efi_guid_t;
+
+static efi_guid_t gEfiConsoleControlProtocolGuid = {
+    0xF42F7782U, 0x085E, 0x4F31,
+    { 0x8A, 0x1A, 0xB6, 0x63, 0x49, 0xF2, 0x96, 0x0C }
+};
+
 #define EFI_SUCCESS            0ULL
 #define EFI_ERROR_MASK         0x8000000000000000ULL
 #define EFI_LOAD_ERROR         (EFI_ERROR_MASK | 1ULL)
@@ -105,6 +117,17 @@ typedef struct {
     void *exit;
     void *unload_image;
     efi_status (*exit_boot_services)(void *, efi_uintn);
+    void *get_next_monotonic_count;
+    void *stall;
+    void *set_watchdog_timer;
+    void *connect_controller;
+    void *disconnect_controller;
+    void *open_protocol;
+    void *close_protocol;
+    void *open_protocol_information;
+    void *protocols_per_handle;
+    void *locate_handle_buffer;
+    efi_status (*locate_protocol)(efi_guid_t *, void *, void **);
 } efi_boot_services_t;
 
 typedef struct {
@@ -175,6 +198,27 @@ static void efi_memcpy(void *dst, const void *src, efi_uintn len) {
 
 static void efi_puts(efi_text_out_t *con, const uint16_t *text) {
     if (con && con->output_string) con->output_string(con, (uint16_t *)text);
+}
+
+typedef struct {
+    void *get_mode;
+    efi_status (*set_mode)(void *, uint32_t);
+    void *lock_std_in;
+} efi_console_control_t;
+
+/* OVMF may leave the firmware console in a graphics mode where the kernel's
+ * VGA text console at 0xB8000 is not visible.  Ask Boot Services for text mode
+ * while they are still available; ignore firmware that lacks the protocol. */
+static void efi_request_text_mode(efi_boot_services_t *bs) {
+    void *iface = 0;
+    if (!bs->locate_protocol) return;
+    if (bs->locate_protocol(&gEfiConsoleControlProtocolGuid, 0, &iface) != EFI_SUCCESS)
+        return;
+    if (!iface) return;
+
+    efi_console_control_t *cc = (efi_console_control_t *)iface;
+    if (cc->set_mode)
+        (void)cc->set_mode(iface, 0);  /* EfiConsoleControlScreenText */
 }
 
 static uint64_t efi_rdtsc(void) {
@@ -565,6 +609,7 @@ efi_status efi_main(void *image_handle, void *system_table_ptr) {
         pos = cmd_append(bi->kernel_cmdline, pos, bi->modules[i].name);
     }
 
+    efi_request_text_mode(bs);
     efi_puts(con, u"Starting Chicago-95 kernel...\r\n");
     map_key = final_memory_map_key(bs);
     /* No boot-service or protocol calls may happen between the final

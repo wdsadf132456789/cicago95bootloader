@@ -34,21 +34,58 @@ static const char sc1_shift[128] = {
     0,0,0,0,0
 };
 
+static void kbd_wait_ibf_clear(void) {
+    for (int i = 0; i < 100000; i++) {
+        if (!(inb(0x64) & 0x02)) return;
+        io_wait();
+    }
+}
+
+static void kbd_write_device(uint8_t value) {
+    kbd_wait_ibf_clear();
+    outb(0x60, value);
+    kbd_wait_ibf_clear();
+}
+
 static void keyboard_leds(void) {
     uint8_t led = 0;
     if (caps_lock) led |= 4;
-    outb(0x60, 0xED);
-    io_wait();
-    outb(0x60, led);
+    kbd_write_device(0xED);
+    kbd_write_device(led);
 }
 
 void keyboard_init(void) {
     /* Drain stale output from the controller.  Do not re-program the active
-     * scancode set: firmware may leave the i8042 in a state where the 0xF0
-     * command resets the machine, and the driver's tables are for set 1. */
-    while (inb(0x64) & 1) inb(0x60);
-    io_wait();
+     * scancode set with 0xF0; instead enable the i8042's translation bit so
+     * set 2 key codes arrive as the set 1 codes used by the tables above. */
+    for (int i = 0; i < 100000 && (inb(0x64) & 0x01); i++)
+        (void)inb(0x60);
+
+    kbd_wait_ibf_clear();
+
+    /* Disable, drain, and re-enable the keyboard port. */
+    outb(0x64, 0xAD);
+    kbd_wait_ibf_clear();
+    for (int i = 0; i < 100000 && (inb(0x64) & 0x01); i++)
+        (void)inb(0x60);
+    outb(0x64, 0xAE);
+    kbd_wait_ibf_clear();
+
+    /* Read the controller configuration byte. */
+    outb(0x64, 0x20);
+    uint8_t cmd = inb(0x60);
+
+    /* bit 0: enable IRQ1, bit 6: translate set 2 to set 1, bit 4 clear:
+     * do not inhibit the keyboard clock. */
+    cmd = (uint8_t)((cmd | 0x01 | 0x40) & ~(1u << 4));
+
+    kbd_wait_ibf_clear();
+    outb(0x64, 0x60);
+    kbd_write_device(cmd);
     keyboard_leds();
+
+    /* Enable scanning.  Ignore a missing ACK so initialization cannot hang. */
+    kbd_write_device(0xF4);
 }
 
 static int extended_prefix = 0;

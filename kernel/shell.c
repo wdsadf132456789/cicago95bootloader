@@ -83,6 +83,13 @@ static void strcat_safe(char *dst, const char *src, size_t n) {
     strncpy_safe(dst + dlen, src, n - dlen);
 }
 
+static void shell_erase_forward(int count) {
+    for (int i = 0; i < count; i++)
+        console_putc(' ', CONSOLE_WHITE | (CONSOLE_BLACK << 4));
+    for (int i = 0; i < count; i++)
+        console_putc('\b', CONSOLE_WHITE | (CONSOLE_BLACK << 4));
+}
+
 static void resolve_path(const char *input, char *output, size_t max_len) {
     if (!input || !*input) {
         strncpy_safe(output, current_dir, max_len);
@@ -176,13 +183,15 @@ static void cmd_ifconfig(void);
 static void cmd_usb(void);
 static void cmd_ping(const char *args);
 static void cmd_btop(void);
-static void cmd_dmesg(void);
+static void cmd_dmesg(const char *args);
 static void cmd_neofetch(void);
 static void cmd_hyfetch(void);
 static void cmd_pwd(void);
 static void cmd_cd(const char *args);
 static void cmd_ls(const char *args);
 static void cmd_cat(const char *args);
+static void cmd_bootinfo(void);
+static void cmd_cmdline(void);
 static void cmd_touch(const char *args);
 static void cmd_mkdir(const char *args);
 static void cmd_rm(const char *args);
@@ -207,7 +216,7 @@ static void print_prompt(void) {
 }
 
 static void cmd_help(void) {
-    console_puts("Chicago-95 Kernel Shell v0.1.2-Alpha\n", CONSOLE_LIGHT_CYAN | (CONSOLE_BLACK << 4));
+    console_puts("Chicago-95 Kernel Shell v0.1.5.2\n", CONSOLE_LIGHT_CYAN | (CONSOLE_BLACK << 4));
     console_puts("────────────────────────────────────\n", CONSOLE_DARK_GREY | (CONSOLE_BLACK << 4));
     console_puts("  help           Show this help\n", CONSOLE_LIGHT_GREY | (CONSOLE_BLACK << 4));
     console_puts("  clear          Clear screen\n", CONSOLE_LIGHT_GREY | (CONSOLE_BLACK << 4));
@@ -221,7 +230,9 @@ static void cmd_help(void) {
     console_puts("  usb            USB devices\n", CONSOLE_LIGHT_GREY | (CONSOLE_BLACK << 4));
     console_puts("  ping <ip>      Ping a host\n", CONSOLE_LIGHT_GREY | (CONSOLE_BLACK << 4));
     console_puts("  btop           System monitor\n", CONSOLE_LIGHT_GREY | (CONSOLE_BLACK << 4));
-    console_puts("  dmesg          Kernel log buffer\n", CONSOLE_LIGHT_CYAN | (CONSOLE_BLACK << 4));
+    console_puts("  dmesg [N]      Last N kernel messages\n", CONSOLE_LIGHT_CYAN | (CONSOLE_BLACK << 4));
+    console_puts("  bootinfo       Boot information\n", CONSOLE_LIGHT_CYAN | (CONSOLE_BLACK << 4));
+    console_puts("  cmdline        Kernel command line\n", CONSOLE_LIGHT_CYAN | (CONSOLE_BLACK << 4));
     console_puts("  init           Init system summary\n", CONSOLE_LIGHT_CYAN | (CONSOLE_BLACK << 4));
     console_puts("  modules        List init modules\n", CONSOLE_LIGHT_CYAN | (CONSOLE_BLACK << 4));
     console_puts("  services       List init services\n", CONSOLE_LIGHT_CYAN | (CONSOLE_BLACK << 4));
@@ -361,6 +372,14 @@ static void cmd_cat(const char *args) {
         offset += n;
     }
     vfs_close(node);
+}
+
+static void cmd_bootinfo(void) {
+    cmd_cat("/proc/bootinfo");
+}
+
+static void cmd_cmdline(void) {
+    cmd_cat("/proc/cmdline");
 }
 
 static void cmd_touch(const char *args) {
@@ -789,21 +808,26 @@ static void cmd_halt(void) {
 }
 
 static void cmd_ps(void) {
-    console_puts("  PID  STATE     RING  NAME\n", CONSOLE_LIGHT_CYAN | (CONSOLE_BLACK << 4));
-    for (int i = 0; i < 16; i++) {
-        if (processes[i].state != PROC_UNUSED) {
-            console_printf("  %d    ", processes[i].pid);
-            switch (processes[i].state) {
-                case PROC_READY:   console_puts("READY   ", CONSOLE_LIGHT_GREEN | (CONSOLE_BLACK << 4)); break;
-                case PROC_RUNNING: console_puts("RUNNING ", CONSOLE_LIGHT_GREEN | (CONSOLE_BLACK << 4)); break;
-                case PROC_BLOCKED: console_puts("BLOCKED ", CONSOLE_YELLOW | (CONSOLE_BLACK << 4)); break;
-                case PROC_ZOMBIE:  console_puts("ZOMBIE  ", CONSOLE_RED | (CONSOLE_BLACK << 4)); break;
-                default:           console_puts("???     ", CONSOLE_RED | (CONSOLE_BLACK << 4)); break;
-            }
-            console_printf("  %s   ", processes[i].ring == 0 ? "R0" : "R3");
-            console_puts(processes[i].name, CONSOLE_WHITE | (CONSOLE_BLACK << 4));
-            console_putc('\n', CONSOLE_WHITE | (CONSOLE_BLACK << 4));
+    uint64_t now = timer_get_ticks();
+    console_puts("  PID  PPID STATE     RING  CR3      WAKE  NAME\n",
+                 CONSOLE_LIGHT_CYAN | (CONSOLE_BLACK << 4));
+    for (int i = 0; i < MAX_PROCESSES; i++) {
+        process_t *p = &processes[i];
+        if (p->state == PROC_UNUSED) continue;
+
+        console_printf("  %d    %d    ", (int64_t)p->pid, (int64_t)p->ppid);
+        switch (p->state) {
+            case PROC_READY:   console_puts("READY   ", CONSOLE_LIGHT_GREEN | (CONSOLE_BLACK << 4)); break;
+            case PROC_RUNNING: console_puts("RUNNING ", CONSOLE_LIGHT_GREEN | (CONSOLE_BLACK << 4)); break;
+            case PROC_BLOCKED: console_puts("BLOCKED ", CONSOLE_YELLOW | (CONSOLE_BLACK << 4)); break;
+            case PROC_ZOMBIE:  console_puts("ZOMBIE  ", CONSOLE_RED | (CONSOLE_BLACK << 4)); break;
+            default:           console_puts("???     ", CONSOLE_RED | (CONSOLE_BLACK << 4)); break;
         }
+        uint32_t wake_in = p->wake_time > now ? (uint32_t)(p->wake_time - now) : 0;
+        console_printf("  %s   %x    %u  ", p->ring == RING0 ? "R0" : "R3",
+                       (uint64_t)p->cr3, (uint64_t)wake_in);
+        console_puts(p->name, CONSOLE_WHITE | (CONSOLE_BLACK << 4));
+        console_putc('\n', CONSOLE_WHITE | (CONSOLE_BLACK << 4));
     }
 }
 
@@ -820,6 +844,10 @@ static void cmd_mem(void) {
     console_printf("  Total: %u KB (%u pages)\n", total_kb, (uint32_t)total);
     console_printf("  Used:  %u KB (%u%%)\n", used_kb, pct);
     console_printf("  Free:  %u KB\n", free_kb);
+    console_printf("  Heap:  %u KB used / %u KB total\n",
+                   (uint32_t)(kheap_used() / 1024),
+                   (uint32_t)(kheap_total() / 1024));
+    console_printf("  Cache: %u resident cluster(s)\n", fcache_count());
 
     /* Draw usage bar */
     console_puts("  [", CONSOLE_LIGHT_GREY | (CONSOLE_BLACK << 4));
@@ -929,13 +957,33 @@ static void cmd_btop(void) {
     btop_run();
 }
 
-static void cmd_dmesg(void) {
+static void cmd_dmesg(const char *args) {
     uint32_t count = kmsg_count();
     if (count == 0) {
         console_puts("No kernel messages.\n", CONSOLE_LIGHT_GREY | (CONSOLE_BLACK << 4));
         return;
     }
-    for (uint32_t i = 0; i < count; i++) {
+
+    uint32_t start = 0;
+    while (*args == ' ') args++;
+    if (*args) {
+        uint32_t lines = 0;
+        int valid = 0;
+        while (*args >= '0' && *args <= '9') {
+            lines = lines * 10 + (uint32_t)(*args - '0');
+            valid = 1;
+            args++;
+        }
+        while (*args == ' ') args++;
+        if (!valid || *args) {
+            console_puts("Usage: dmesg [lines]\n", CONSOLE_YELLOW | (CONSOLE_BLACK << 4));
+            return;
+        }
+        if (lines > KMSG_BUF_SIZE) lines = KMSG_BUF_SIZE;
+        start = count > lines ? count - lines : 0;
+    }
+
+    for (uint32_t i = start; i < count; i++) {
         kmsg_entry_t *e = kmsg_get(i);
         if (!e) continue;
 
@@ -945,7 +993,8 @@ static void cmd_dmesg(void) {
         uint32_t mins = (uint32_t)((sec % 3600) / 60);
         uint32_t secs = (uint32_t)(sec % 60);
 
-        console_printf("[%u:%02u:%02u] ", hrs, mins, secs);
+        console_printf("[%u:%02u:%02u] ", (uint64_t)hrs,
+                       (uint64_t)mins, (uint64_t)secs);
 
         uint8_t lvl_color = kmsg_level_color(e->level);
         console_puts(kmsg_level_str(e->level), lvl_color);
@@ -1186,7 +1235,7 @@ static void cmd_fetch(int hy) {
         switch (r) {
         case 0: nf_label("OS"); console_puts("Chicago-95", white); console_puts("  BrainFS x86_64", grey); break;
         case 1: nf_label("Host"); console_puts("Bare-metal x86_64", white); break;
-        case 2: nf_label("Kernel"); console_puts("0.1.2-Alpha", yellow); break;
+        case 2: nf_label("Kernel"); console_puts("0.1.5.2", yellow); break;
         case 3: nf_label("Uptime"); console_printf("%uh %um %us", hrs, mins, secs); break;
         case 4: nf_label("Shell"); console_puts("bfsh 0.1 (cmd)", white); break;
         case 5: nf_label("Terminal"); console_puts("VGA 80x25", white); break;
@@ -1256,7 +1305,10 @@ static int dispatch_single_cmd(const char *cmd, const char *pipe_in) {
     else if (strcmp(cmd, "usb") == 0 || strcmp(cmd, "lsusb") == 0) cmd_usb();
     else if (strncmp(cmd, "ping ", 5) == 0) cmd_ping(cmd + 5);
     else if (strcmp(cmd, "btop") == 0) cmd_btop();
-    else if (strcmp(cmd, "dmesg") == 0) cmd_dmesg();
+    else if (strcmp(cmd, "dmesg") == 0) cmd_dmesg("");
+    else if (strncmp(cmd, "dmesg ", 6) == 0) cmd_dmesg(cmd + 6);
+    else if (strcmp(cmd, "bootinfo") == 0) cmd_bootinfo();
+    else if (strcmp(cmd, "cmdline") == 0) cmd_cmdline();
     else if (strcmp(cmd, "init") == 0) cmd_init();
     else if (strcmp(cmd, "modules") == 0) cmd_modules();
     else if (strcmp(cmd, "services") == 0) cmd_services();
@@ -1396,6 +1448,7 @@ void shell_main(void) {
         line_pos = 0;
         line_buffer[0] = '\0';
         history_idx = history_len;
+        int truncated = 0;
         print_prompt();
 
         while (1) {
@@ -1410,6 +1463,9 @@ void shell_main(void) {
                 line_buffer[line_pos] = '\0';
                 history_push(line_buffer);
                 process_command(line_buffer);
+                if (truncated)
+                    console_puts("Warning: input truncated to 255 characters\n",
+                                 CONSOLE_YELLOW | (CONSOLE_BLACK << 4));
                 break;
             } else if (c == '\b') {
                 if (line_pos > 0) {
@@ -1430,15 +1486,21 @@ void shell_main(void) {
                     line_pos++;
                 }
             } else if (c == 11) {
-                /* Ctrl+K: kill to end */
-                console_puts("        \b\b\b\b\b\b\b\b", CONSOLE_WHITE | (CONSOLE_BLACK << 4));
-                line_buffer[line_pos] = '\0';
+                /* Ctrl+K: kill from cursor to end of line */
+                int remaining = (int)strlen(line_buffer) - line_pos;
+                if (remaining > 0) {
+                    shell_erase_forward(remaining);
+                    line_buffer[line_pos] = '\0';
+                }
             } else if (c == 21) {
-                /* Ctrl+U: kill to start */
-                while (line_pos > 0) {
-                    line_pos--;
-                    line_buffer[line_pos] = ' ';
-                    console_putc('\b', CONSOLE_WHITE | (CONSOLE_BLACK << 4));
+                /* Ctrl+U: kill from start of line to cursor */
+                if (line_pos > 0) {
+                    while (line_pos > 0) {
+                        line_pos--;
+                        console_putc('\b', CONSOLE_WHITE | (CONSOLE_BLACK << 4));
+                    }
+                    shell_erase_forward((int)strlen(line_buffer));
+                    line_pos = 0;
                 }
                 line_buffer[0] = '\0';
             } else if (c == 12) {
@@ -1476,7 +1538,11 @@ void shell_main(void) {
                     line_pos = 0;
                 }
                 console_puts(line_buffer, CONSOLE_WHITE | (CONSOLE_BLACK << 4));
-            } else if (c >= 32 && c < 127 && line_pos < 255) {
+            } else if (c >= 32 && c < 127) {
+                if (line_pos >= 255) {
+                    truncated = 1;
+                    continue;
+                }
                 line_buffer[line_pos++] = c;
                 line_buffer[line_pos] = '\0';
                 console_putc(c, CONSOLE_WHITE | (CONSOLE_BLACK << 4));

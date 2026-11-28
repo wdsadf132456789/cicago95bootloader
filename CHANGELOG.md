@@ -5,6 +5,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.1.5.2] - 2026-11-29
+
+### Added
+- Kernel shell commands `bootinfo` and `cmdline` for quick access to boot state.
+- `dmesg [N]` now prints only the last N kernel messages.
+- `ps` now reports all process slots with PPID, CR3, and remaining wake ticks.
+- `mem` now reports kernel heap and file-cache usage.
+- Release archives now include LZMA2, raw DEFLATE, LZ4HC, 7z-LZMA2, cpio,
+  and alternate-compression-level variants.
+
+### Changed
+- Version strings updated to `0.1.5.2` in the kernel shell, stage2 shell, and documentation.
+- UEFI loader requests ConsoleControl text mode before exiting boot services.
+- PIC initialization now leaves only timer and keyboard IRQs unmasked.
+
+### Fixed
+- Kernel keyboard initialization now programs the i8042 command byte to enable
+  IRQ1 and scancode translation, so QEMU keyboard input reaches the shell.
+- Shell Ctrl+K and Ctrl+U line editing now erases the correct range and long
+  input reports a truncation warning instead of silently overflowing.
+- The kernel console formatter now supports zero padding and field width, so
+  `dmesg` timestamps and aligned shell tables render correctly.
+- Stage2 now fails with a clear error on AHCI-only controllers instead of
+  hanging on a missing legacy ATA drive.
+
 ## [0.1.2-Alpha] - 2026-08-02
 
 ### Added
