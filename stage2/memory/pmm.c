@@ -36,8 +36,25 @@
 #define DAP_END             0x00009200ULL  /* 512B  — DAP scratch buffer */
 #define E820_MAP_BASE       0x00008000ULL
 #define E820_MAP_END        (0x00008000ULL + 256 * sizeof(mem_e820_entry_t))
+#define E820_SCRATCH_BASE   0x00E10000ULL
+#define E820_SCRATCH_END    (E820_SCRATCH_BASE + 8 + 256 * sizeof(mem_e820_entry_t))
+#define STAGE2_PT_BASE      0x00E12000ULL
+#define STAGE2_PT_END       (STAGE2_PT_BASE + 3 * 4096ULL)
+#define NIC_BUMP_BASE       0x08000000ULL
+#define NIC_BUMP_END        (NIC_BUMP_BASE + 0x00100000ULL)
+#define STAGE3_DEST_BASE    0x00100000ULL
+#define STAGE3_DEST_END     (STAGE3_DEST_BASE + 64 * 512ULL)
+#define KERNEL_DEST_BASE    0x00200000ULL
+#define KERNEL_DEST_END     (KERNEL_DEST_BASE + 2048 * 512ULL)
 #define STAGE2_BASE         0x00000600ULL
-#define STAGE2_END          0x00007C00ULL  /* Stage 2 blob up to Stage 1 */
+/* stage2 .text + .data live below 0x79000.  The old 0x7C00 bound let the PMM
+ * hand out pages inside the running image, and zeroing them corrupted
+ * executable code. */
+#define STAGE2_END          0x00E03000ULL
+
+/* .bss is linked above 16MB by stage2/linker.ld, past the BIOS ROM window
+ * and every boot load destination. */
+extern char __bss_start[], _end[];
 
 /* ======================================================================== */
 /* State                                                                    */
@@ -348,11 +365,21 @@ int pmm_init(mem_e820_entry_t *e820_map, uint32_t e820_count) {
     /* DAP scratch buffer (0x9000 - 0x91FF) */
     pmm_reserve_range(DAP_BASE, DAP_END - DAP_BASE);
 
-    /* E820 memory map (0x8000 - ~0x8800) */
+    /* E820 memory map (0x8000 - ~0x8800) and stage2 scratch copy */
     pmm_reserve_range(E820_MAP_BASE, E820_MAP_END - E820_MAP_BASE);
+    pmm_reserve_range(E820_SCRATCH_BASE, E820_SCRATCH_END - E820_SCRATCH_BASE);
+    pmm_reserve_range(STAGE2_PT_BASE, STAGE2_PT_END - STAGE2_PT_BASE);
+    pmm_reserve_range(NIC_BUMP_BASE, NIC_BUMP_END - NIC_BUMP_BASE);
+
+    /* Load destinations must not be reused for page tables or other scratch
+     * once the images are in place. */
+    pmm_reserve_range(STAGE3_DEST_BASE, STAGE3_DEST_END - STAGE3_DEST_BASE);
+    pmm_reserve_range(KERNEL_DEST_BASE, KERNEL_DEST_END - KERNEL_DEST_BASE);
 
     /* Stage 2 image (0x600 - 0x7BFF) — everything up to MBR */
     pmm_reserve_range(STAGE2_BASE, STAGE2_END - STAGE2_BASE);
+    pmm_reserve_range((uint64_t)(uintptr_t)__bss_start,
+                      (uint64_t)(uintptr_t)_end - (uint64_t)(uintptr_t)__bss_start);
 
     /* ---- Phase 6: Reserve first page (null pointer safety) ---- */
     if (pmm_bitmap_test(0)) {

@@ -4,7 +4,7 @@
 
 uint32_t e820_get_count(void) {
     uint32_t *hdr = (uint32_t *)E820_MAP_ADDR;
-    if (hdr[0] == 0x30303845)
+    if (hdr[0] == E820_MAP_MAGIC)
         return hdr[1];
     return 0;
 }

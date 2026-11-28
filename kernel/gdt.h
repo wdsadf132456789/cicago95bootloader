@@ -42,7 +42,7 @@ typedef struct {
 } __attribute__((packed)) tss_t;
 
 void gdt_init(void);
-void gdt_flush(void);
+void gdt_flush(gdt_ptr_t *gdtr);
 void tss_flush(void);
 void tss_set_rsp0(uint64_t rsp0);
 

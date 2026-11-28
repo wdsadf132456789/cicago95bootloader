@@ -49,7 +49,10 @@ void stage3_entry(void) {
     } else {
         splash_dash_item(10, "Kernel", "found in memory", COL_OK);
     }
-    elf64_ehdr_t *ehdr = (elf64_ehdr_t *)elf_base;
+    /* The ELF image lives at the same physical address as its PT_LOAD
+     * destination, so loading segments overwrites the header.  Snapshot the
+     * entry point before that happens. */
+    uint64_t kernel_entry = ((const elf64_ehdr_t *)elf_base)->e_entry;
 
     splash_dash_item(11, "CRC32", "computing...", COL_WARN);
     uint32_t kernel_crc = hash_crc32(elf_base, 512);
@@ -93,7 +96,7 @@ void stage3_entry(void) {
 
     splash_dash_item(16, "Boot Info", "building...", COL_WARN);
     boot_info_t *bih = (boot_info_t *)BOOT_INFO_ADDR;
-    bootinfo_build(bih, ehdr->e_entry, kernel_crc, boot_modules,
+    bootinfo_build(bih, kernel_entry, kernel_crc, boot_modules,
                    modules_loaded, start_ticks, &acpi);
     bootinfo_stamp_msr(kernel_crc, modules_loaded);
     splash_dash_item(16, "Boot Info", "0x7000", COL_OK);
@@ -118,7 +121,7 @@ void stage3_entry(void) {
     cons_color("RSDP: 0x", COL_DIM);
     cons_hex64(acpi.rsdp_addr);
     cons_color("  Kernel: 0x", COL_DIM);
-    cons_hex64(ehdr->e_entry);
+    cons_hex64(kernel_entry);
     cons_puts("\n");
 
     splash_dash_sep(23);
@@ -129,12 +132,14 @@ void stage3_entry(void) {
     cons_set_cursor(24, 2);
     cons_color("Jumping to kernel with boot info at 0x7000\n", COL_HDR);
 
-    __asm__ volatile("mov $0x90000, %%rsp\n" : : : "memory");
+    /* Match the UEFI handoff: kernel _start is reached by jmp, not call, so
+     * RSP % 16 must already be 8 for the kernel's aligned SSE stack stores. */
+    __asm__ volatile("mov $0x8FFF8, %%rsp\n" : : : "memory");
     __asm__ volatile(
         "xor %%rbp, %%rbp\n"
         "mov %0, %%rdi\n"
         "jmp *%1\n"
-        : : "r"((uint64_t)BOOT_INFO_ADDR), "r"(ehdr->e_entry)
+        : : "r"((uint64_t)BOOT_INFO_ADDR), "r"(kernel_entry)
         : "rbp", "rdi"
     );
 

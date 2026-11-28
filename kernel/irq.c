@@ -3,7 +3,22 @@
 
 irq_handler_t irq_handlers[16] = {0};
 
+/* Stage 2 enables the local APIC but masks LINT0/LINT1.  With the LAPIC left
+ * enabled the 8259A's output is routed into the masked LINT0 pin, so PIC
+ * interrupts pile up in IRR and never reach the CPU.  The kernel uses the
+ * legacy PIC, so return the LAPIC to the disabled state before reprogramming
+ * the 8259A. */
+static void lapic_disable(void) {
+    uint32_t lo, hi;
+    __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0x1B));
+    lo &= ~(1u << 11);   /* IA32_APIC_BASE.EN = 0 */
+    lo &= ~(1u << 10);   /* IA32_APIC_BASE.X2APIC_EN = 0 */
+    __asm__ volatile("wrmsr" : : "a"(lo), "d"(hi), "c"(0x1B));
+}
+
 void irq_init(void) {
+    lapic_disable();
+
     outb(0x20, 0x11);
     io_wait();
     outb(0xA0, 0x11);

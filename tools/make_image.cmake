@@ -1,7 +1,7 @@
 # Chicago-95 image assembly (invoked by CMake as `cmake -P`).
 #
 # Usage:
-#   cmake -DIMG_OUT=<path> -DSTAGE_BIN_DIR=<dir> -DKERNEL_BIN=<path>
+#   cmake -DIMG_OUT=<path> -DSTAGE_BIN_DIR=<dir> -DKERNEL_ELF=<path>
 #         -DMODULE_DIR_BIN=<path> -DMODULE_PAYLOAD_DIR=<dir> -DMODULE_COUNT=<n>
 #         -P make_image.cmake
 #
@@ -12,16 +12,16 @@
 #   LBA 0x0430:      Stage4 (legacy copy)
 #   LBA 0x3000:      Stage4 (loaded by Stage2 to 0x20000)
 #   LBA 0x0800-0x0DF0: Stages 5-100 (16 sectors each)
-#   LBA 0x1000:      Kernel
+#   LBA 0x1000:      Kernel ELF (stage3 parses it and jumps to e_entry)
 #   LBA 0x5000:      Boot module directory (2 sectors)
 #   LBA 0x5100+:     Boot module payloads (16 sectors each)
 #   All remaining space padded to 1 GB.
 
-if(NOT DEFINED IMG_OUT OR NOT DEFINED STAGE_BIN_DIR OR NOT DEFINED KERNEL_BIN
+if(NOT DEFINED IMG_OUT OR NOT DEFINED STAGE_BIN_DIR OR NOT DEFINED KERNEL_ELF
    OR NOT DEFINED MODULE_DIR_BIN OR NOT DEFINED MODULE_PAYLOAD_DIR OR NOT DEFINED MODULE_COUNT)
     message(FATAL_ERROR
         "Usage: cmake -DIMG_OUT=<path> -DSTAGE_BIN_DIR=<dir> "
-        "-DKERNEL_BIN=<path> -DMODULE_DIR_BIN=<path> "
+        "-DKERNEL_ELF=<path> -DMODULE_DIR_BIN=<path> "
         "-DMODULE_PAYLOAD_DIR=<dir> -DMODULE_COUNT=<n> -P make_image.cmake")
 endif()
 
@@ -97,18 +97,19 @@ foreach(n RANGE 5 100)
     endif()
 endforeach()
 
-# Kernel at LBA 0x1000 (4096). Optional: skipped when the user declined to
-# build the kernel in the interactive prompt.
-if(EXISTS "${KERNEL_BIN}")
+# Kernel ELF at LBA 0x1000 (4096). Stage3 parses its program headers and
+# jumps to e_entry, matching the UEFI path. Optional: skipped when the user
+# declined to build the kernel in the interactive prompt.
+if(EXISTS "${KERNEL_ELF}")
     execute_process(
-        COMMAND dd if=${KERNEL_BIN} of=${IMG_OUT} bs=512 seek=4096
+        COMMAND dd if=${KERNEL_ELF} of=${IMG_OUT} bs=512 seek=4096
                 conv=notrunc
         RESULT_VARIABLE _rc)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "dd kernel failed: ${_rc}")
+        message(FATAL_ERROR "dd kernel ELF failed: ${_rc}")
     endif()
 else()
-    message(WARNING "kernel.bin not found (kernel build skipped) -- image has no kernel")
+    message(WARNING "kernel.elf not found (kernel build skipped) -- image has no kernel")
 endif()
 
 # Boot module directory at LBA 0x5000 (20480), two sectors.

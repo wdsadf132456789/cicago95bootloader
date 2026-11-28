@@ -9,10 +9,12 @@
 ; ============================================================================
 ; Chicago-95 stage1 boot sector
 ;
-; Loads the full chain in real mode, then hands off to stage2 at 0x0600:
-;   stage2 (LBA 1,      1023 sectors) -> 0x0600..0x80400
-;   stage3 (LBA 0x0400,   64 sectors) -> 0x100000..0x108000
-;   kernel (LBA 0x1000,  256 sectors) -> 0x200000..0x220000
+; Loads stage2 in real mode, then hands off to it at 0x0600:
+;   stage2 (LBA 1, 1023 sectors) -> 0x0600..0x80400
+;
+; Stage2 enters long mode and loads stage3, the kernel and stage4 from their
+; fixed LBAs.  Real mode cannot address physical memory above ~1 MiB, so
+; stage1 must not attempt those loads itself.
 ;
 ; The stage2 region (0x0600..0x80400) covers the boot sector at 0x7C00, so the
 ; whole 512-byte loader is copied to the scratch area 0x9F00:0x0000 first and
@@ -26,17 +28,6 @@ STACK_TOP          equ 0x0400          ; sp -> stack spans 0x9F800..0x9FC00
 STAGE2_LBA         equ 1
 STAGE2_SECTORS     equ 1023
 STAGE2_DEST        equ 0x0600
-
-STAGE3_LBA         equ 0x0400
-STAGE3_SECTORS     equ 64
-STAGE3_SEG         equ 0xF000          ; segment base 0xF0000
-STAGE3_OFF         equ 0x1000          ; + offset -> physical 0x100000
-
-KERNEL_LBA         equ 0x1000
-KERNEL_SECTORS     equ 256
-    KERNEL_SEG         equ 0x20000          ; segment base 0x200000
-    KERNEL_OFF         equ 0x0000
-
 
 STAGE2_SIGNATURE   equ 0x7A3B
 
@@ -124,23 +115,7 @@ relocated_start:
     mov si, msg_s2
     call print_string_16
 
-    ; Load stage3 (LBA 0x400, 64 sectors) to 0x100000.
-    mov ax, STAGE3_SEG
-    mov es, ax
-    mov eax, STAGE3_LBA
-    mov cx, STAGE3_SECTORS
-    mov di, STAGE3_OFF
-    call load_sectors
-    jc .load_fail
-
-    ; Load kernel (LBA 0x1000, 256 sectors) to 0x200000.
-    mov ax, KERNEL_SEG
-    mov es, ax
-    mov eax, KERNEL_LBA
-    mov cx, KERNEL_SECTORS
-    mov di, KERNEL_OFF
-    call load_sectors
-    jc .load_fail
+    ; Stage2 loads stage3/kernel/stage4 after entering long mode.
 
     mov si, msg_ok
     call print_string_16

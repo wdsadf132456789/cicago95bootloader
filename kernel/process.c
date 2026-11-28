@@ -17,6 +17,11 @@ static uint32_t scheduler_tick = 0;
 
 /* Trampoline: first code a fresh process executes after context_switch */
 static void process_trampoline(void) {
+    /* A process first scheduled from the timer ISR inherits IF=0 from the
+     * interrupt gate.  Enable interrupts before running its entry point so
+     * the PIT and keyboard can drive the scheduler and shell. */
+    sti();
+
     process_t *proc = process_get_current();
     if (!proc) return;
 
@@ -47,13 +52,15 @@ uint64_t vmm_create_address_space(void) {
 
     uint64_t pml4_phys = (uint64_t)pml4_page;
 
-    /* Copy kernel mappings from current PML4 (entries 256-511) */
+    /* Copy kernel mappings from the current PML4.  Entries 256-511 cover the
+     * higher half; entry 0 covers the low identity mapping used by legacy
+     * devices (VGA text buffer, boot info) and by page-table bookkeeping. */
     uint64_t current_cr3;
     asm volatile("mov %%cr3, %0" : "=r"(current_cr3));
     uint64_t *src_pml4 = (uint64_t *)current_cr3;
     uint64_t *dst_pml4 = (uint64_t *)pml4_phys;
 
-    for (int i = 256; i < 512; i++) {
+    for (int i = 0; i < 512; i++) {
         dst_pml4[i] = src_pml4[i];
     }
 
@@ -64,10 +71,15 @@ void vmm_destroy_address_space(uint64_t cr3) {
     if (!cr3) return;
 
     uint64_t *pml4 = (uint64_t *)cr3;
+    uint64_t current_cr3;
+    asm volatile("mov %%cr3, %0" : "=r"(current_cr3));
+    const uint64_t *kernel_pml4 = (const uint64_t *)current_cr3;
 
-    /* Free user-space page tables (entries 0-255 only) */
+    /* Free user-space page tables (entries 0-255 only).  Shared kernel
+     * mappings, including the low identity map, must not be freed. */
     for (int i = 0; i < 256; i++) {
         if (!(pml4[i] & PML4_PRESENT)) continue;
+        if (pml4[i] == kernel_pml4[i]) continue;
 
         uint64_t *pdpt = (uint64_t *)(pml4[i] & ~0xFFFULL);
         for (int j = 0; j < 512; j++) {
@@ -101,10 +113,17 @@ void vmm_clone_address_space(uint64_t dst_cr3, uint64_t src_cr3) {
 
     uint64_t *src = (uint64_t *)src_cr3;
     uint64_t *dst = (uint64_t *)dst_cr3;
+    uint64_t current_cr3;
+    asm volatile("mov %%cr3, %0" : "=r"(current_cr3));
+    const uint64_t *kernel_pml4 = (const uint64_t *)current_cr3;
 
-    /* Only clone user-space (entries 0-255) */
+    /* Only clone user-space (entries 0-255); keep shared kernel mappings. */
     for (int i = 0; i < 256; i++) {
         if (!(src[i] & PML4_PRESENT)) continue;
+        if (src[i] == kernel_pml4[i]) {
+            dst[i] = src[i];
+            continue;
+        }
 
         /* Allocate new PDPT */
         void *new_pdpt_page = pmm_alloc_page();
@@ -337,13 +356,15 @@ int process_create(void (*entry)(void), const char *name, proc_ring_t ring) {
      * The return address must be process_trampoline so a fresh
      * process enters user mode (or ring0 entry) on first schedule. */
     uint64_t *stack = (uint64_t *)proc->kernel_stack;
-    *(--stack) = 0;             /* r15 = 0 */
-    *(--stack) = 0;             /* r14 = 0 */
-    *(--stack) = 0;             /* r13 = 0 */
-    *(--stack) = 0;             /* r12 = 0 */
-    *(--stack) = 0;             /* rbx = 0 */
-    *(--stack) = 0;             /* rbp = 0 */
+    /* The scheduler pops r15, r14, r13, r12, rbx, rbp and then rets.  Push in
+     * reverse order so the return address ends up at the highest slot. */
     *(--stack) = (uint64_t)process_trampoline;  /* return address */
+    *(--stack) = 0;             /* rbp = 0 */
+    *(--stack) = 0;             /* rbx = 0 */
+    *(--stack) = 0;             /* r12 = 0 */
+    *(--stack) = 0;             /* r13 = 0 */
+    *(--stack) = 0;             /* r14 = 0 */
+    *(--stack) = 0;             /* r15 = 0 */
 
     proc->saved_rsp = (uint64_t)stack;
 

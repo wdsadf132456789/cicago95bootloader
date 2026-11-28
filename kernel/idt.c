@@ -36,7 +36,7 @@ void idt_init(void) {
 
     idt_set_gate(0x80, (uint64_t)isr_stub_table[0x80], 0x08, 0xEE);
 
-    idt_load();
+    idt_load(&idt_ptr);
 }
 
 static const char *exception_names[] = {
@@ -83,12 +83,17 @@ void isr_handler(isr_frame_t *frame) {
 
     if (int_num >= 32 && int_num < 48) {
         int irq = int_num - 32;
+
+        /* Acknowledge the PIC before running handlers: the scheduler may
+         * context-switch away before this ISR returns, and a delayed EOI
+         * would keep the PIT line asserted and stall all future ticks. */
+        irq_send_eoi(irq);
+
         if (irq == 0) {
             timer_handler(frame);
         } else if (irq == 1) {
             keyboard_handler(frame);
         }
-        irq_send_eoi(irq);
         return;
     }
 

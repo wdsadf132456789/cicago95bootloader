@@ -23,7 +23,9 @@ typedef struct {
     uint32_t acpi;
 } __attribute__((packed)) e820_entry_t;
 
-#define E820_MAP       ((e820_entry_t *)0x8000)
+#define E820_MAP       ((uint8_t *)0x8000)
+#define E820_MAGIC     0x30323845U  /* "E820" */
+#define E820_HDR_SIZE  8U
 #define E820_AVAIL     1
 #define E820_MAX       256
 #define PMM_MAX_PAGES  (64ULL * 1024 * 1024 * 1024 / PAGE_SIZE)  /* 64GB */
@@ -55,15 +57,27 @@ static uint64_t pmm_find_contiguous(uint64_t count) {
 }
 
 void pmm_init(void) {
-    e820_entry_t *e820 = E820_MAP;
+    e820_entry_t *e820;
     uint32_t count = 0;
 
+    /* Accept the header-based ABI published by stage2/UEFI.  Fall back to the
+     * old headerless array for images produced before this fix. */
+    if (*(volatile uint32_t *)E820_MAP == E820_MAGIC) {
+        count = *(volatile uint32_t *)(E820_MAP + 4);
+        if (count > E820_MAX) count = E820_MAX;
+        e820 = (e820_entry_t *)(E820_MAP + E820_HDR_SIZE);
+    } else {
+        e820 = (e820_entry_t *)E820_MAP;
+        while (count < E820_MAX) {
+            if (e820[count].base == 0 && e820[count].length == 0) break;
+            count++;
+        }
+    }
+
     /* Find memory extent */
-    while (count < E820_MAX) {
-        if (e820[count].base == 0 && e820[count].length == 0) break;
-        uint64_t end = e820[count].base + e820[count].length;
+    for (uint32_t i = 0; i < count; i++) {
+        uint64_t end = e820[i].base + e820[i].length;
         if (end > pmm_mem_end) pmm_mem_end = end;
-        count++;
     }
 
     pmm_total_pages = pmm_mem_end / PAGE_SIZE;

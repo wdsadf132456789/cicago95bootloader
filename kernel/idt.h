@@ -29,7 +29,7 @@ typedef struct {
 
 void idt_init(void);
 void idt_set_gate(uint8_t num, uint64_t base, uint16_t sel, uint8_t flags);
-void idt_load(void);
+void idt_load(idt_ptr_t *idtr);
 
 extern idt_entry_t idt[256];
 extern idt_ptr_t idt_ptr;

@@ -1,39 +1,54 @@
 /*
  * Minimal Chicago-95 UEFI loader.
  *
- * This is a freestanding PE32+ EFI application.  It intentionally defines the
- * small subset of UEFI types it needs so the build has no gnu-efi dependency.
- * It loads KERNEL.ELF and optional MODULEn.BIN files from the EFI system
- * partition, builds the shared boot_info_t ABI, installs identity/high-half
- * page tables, exits boot services, and jumps to the kernel entry point.
- *
- * The companion BIOS path uses stage1.bin/stage2.bin with the raw disk image.
+ * This is a freestanding PE32+ EFI application with no gnu-efi dependency.
+ * The kernel ELF and boot modules are embedded into the application as binary
+ * objects, so the loader does not depend on UEFI file-system protocols.  It
+ * builds the shared boot_info_t ABI, installs identity/high-half page tables,
+ * exits boot services, and jumps to the same kernel entry point as the BIOS
+ * path.
  */
 
 #include <stdint.h>
 #include "boot/bootinfo.h"
+#include "embedded_modules.h"
 
 typedef unsigned long efi_uintn;
 typedef uint64_t efi_status;
 
 #define EFI_SUCCESS            0ULL
-#define EFI_LOAD_ERROR         1ULL
-#define EFI_INVALID_PARAMETER  2ULL
+#define EFI_ERROR_MASK         0x8000000000000000ULL
+#define EFI_LOAD_ERROR         (EFI_ERROR_MASK | 1ULL)
+#define EFI_INVALID_PARAMETER  (EFI_ERROR_MASK | 2ULL)
+#define EFI_BUFFER_TOO_SMALL   (EFI_ERROR_MASK | 5ULL)
 
-#define EFI_ALLOCATE_ADDRESS   0U
+#define EFI_ALLOCATE_ANY       0U
+#define EFI_ALLOCATE_MAX       1U
+#define EFI_ALLOCATE_ADDRESS   2U
 #define EFI_LOADER_DATA        2U
 
-#define EFI_FILE_MODE_READ     1ULL
-
 #define E820_MAP_PHYS          0x8000ULL
+#define BOOT_INFO_PAGES        3U      /* boot_info_t at 0x7000 + E820 at 0x8000..0x9808 */
+#define KERNEL_RESERVE_BASE    0x200000ULL
+#define KERNEL_RESERVE_SIZE    0x460000ULL
+#define KERNEL_RESERVE_PAGES   ((KERNEL_RESERVE_SIZE + 4095ULL) / 4096ULL)
 #define UEFI_LOAD_ADDR         0x700000ULL
 #define UEFI_LOAD_STRIDE       0x2000ULL
-#define PML4_PHYS              0x90000ULL
-#define PDPT_PHYS              0x91000ULL
-#define PD_PHYS_BASE           0x92000ULL
+#define UEFI_STACK_BASE        0x170000ULL
 #define UEFI_STACK_TOP         0x180000ULL
+/* kernel_main is entered with a jmp, not a call.  Leave RSP % 16 == 8 so the
+ * compiler's SysV ABI assumptions (aligned SSE stack stores) remain valid.
+ * Use the higher-half alias of UEFI_STACK_TOP: process page tables copy only
+ * higher-half PML4 entries, so a low physical stack would disappear on the
+ * first context switch. */
+#define UEFI_STACK_VIRT_TOP    0xFFFFFFFF80180000ULL
+#define UEFI_KERNEL_RSP        (UEFI_STACK_VIRT_TOP - 8ULL)
+#define UEFI_PAGE_TABLE_PHYS   0x08000000ULL
 #define UEFI_PAGE_TABLE_PAGES  6U
 #define UEFI_MODULE_PAGES      2U
+
+extern const uint8_t _binary_kernel_elf_start[];
+extern const uint8_t _binary_kernel_elf_end[];
 
 typedef struct {
     uint64_t signature;
@@ -42,13 +57,6 @@ typedef struct {
     uint32_t crc32;
     uint32_t reserved;
 } efi_table_header_t;
-
-typedef struct {
-    uint32_t data1;
-    uint16_t data2;
-    uint16_t data3;
-    uint8_t data4[8];
-} efi_guid_t;
 
 typedef struct {
     efi_table_header_t header;
@@ -67,7 +75,6 @@ typedef struct {
     void *configuration_table;
 } efi_system_table_t;
 
-/* Entries through ExitBootServices are the only ones this loader needs. */
 typedef struct {
     efi_table_header_t header;
     void *raise_tpl;
@@ -87,7 +94,7 @@ typedef struct {
     void *install_protocol_interface;
     void *reinstall_protocol_interface;
     void *uninstall_protocol_interface;
-    efi_status (*handle_protocol)(void *, efi_guid_t *, void **);
+    void *handle_protocol;
     void *reserved;
     void *register_protocol_notify;
     void *locate_handle;
@@ -99,45 +106,6 @@ typedef struct {
     void *unload_image;
     efi_status (*exit_boot_services)(void *, efi_uintn);
 } efi_boot_services_t;
-
-typedef struct {
-    uint32_t revision;
-    uint32_t pad0;
-    void *parent_handle;
-    void *system_table;
-    void *device_handle;
-    void *file_path;
-    void *reserved;
-    uint32_t load_options_size;
-    uint32_t pad1;
-    void *load_options;
-    void *image_base;
-    uint64_t image_size;
-    uint32_t image_code_type;
-    uint32_t image_data_type;
-} efi_loaded_image_t;
-
-typedef struct efi_file_protocol efi_file_protocol_t;
-
-typedef struct {
-    uint64_t revision;
-    efi_status (*open_volume)(void *, efi_file_protocol_t **);
-} efi_simple_fs_t;
-
-struct efi_file_protocol {
-    uint64_t revision;
-    efi_status (*open)(efi_file_protocol_t *, efi_file_protocol_t **,
-                       uint16_t *, uint64_t, uint64_t);
-    efi_status (*close)(efi_file_protocol_t *);
-    void *delete;
-    efi_status (*read)(efi_file_protocol_t *, uint64_t *, void *);
-    void *write;
-    void *get_position;
-    void *set_position;
-    void *get_info;
-    void *set_info;
-    void *flush;
-};
 
 typedef struct {
     void *reset;
@@ -190,21 +158,9 @@ typedef struct {
 
 _Static_assert(sizeof(efi_table_header_t) == 24, "UEFI table header ABI changed");
 _Static_assert(sizeof(efi_system_table_t) == 120, "UEFI system table ABI changed");
-_Static_assert(sizeof(efi_loaded_image_t) == 88, "UEFI loaded image ABI changed");
-_Static_assert(sizeof(efi_simple_fs_t) == 16, "UEFI simple FS ABI changed");
-_Static_assert(sizeof(efi_file_protocol_t) == 88, "UEFI file protocol ABI changed");
+_Static_assert(sizeof(efi_text_out_t) == 16, "UEFI text output ABI changed");
 _Static_assert(sizeof(efi_memory_descriptor_t) == 40, "UEFI memory descriptor ABI changed");
 _Static_assert(sizeof(efi_e820_entry_t) == 24, "E820 entry ABI changed");
-
-static const efi_guid_t loaded_image_guid = {
-    0x5B1B31A1U, 0x9562U, 0x11D2U,
-    {0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B}
-};
-
-static const efi_guid_t simple_fs_guid = {
-    0x0964D5A9U, 0x6A2FU, 0x11D3U,
-    {0x98, 0xA9, 0x00, 0x08, 0xC7, 0xB3, 0xA5, 0xB6}
-};
 
 static void efi_memset(void *dst, uint8_t value, efi_uintn len) {
     uint8_t *p = (uint8_t *)dst;
@@ -269,40 +225,13 @@ static uint32_t cmd_append_hex32(char *dst, uint32_t pos, uint32_t value) {
     return cmd_append(dst, pos, tmp);
 }
 
-static efi_status read_file(efi_file_protocol_t *root, const uint16_t *name,
-                            void *buffer, uint64_t capacity,
-                            uint64_t *size_out) {
-    efi_file_protocol_t *file = 0;
-    uint64_t size = capacity;
-    efi_status status;
-
-    status = root->open(root, &file, (uint16_t *)name, EFI_FILE_MODE_READ, 0);
-    if (status != EFI_SUCCESS || !file) return status;
-
-    status = file->read(file, &size, buffer);
-    file->close(file);
-    if (status != EFI_SUCCESS) return status;
-    if (size == 0 || size > capacity) return EFI_LOAD_ERROR;
-
-    *size_out = size;
-    return EFI_SUCCESS;
+static uint32_t read_le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static uint8_t *load_pool_file(efi_boot_services_t *bs,
-                               efi_file_protocol_t *root,
-                               const uint16_t *name, uint64_t capacity,
-                               uint64_t *size_out) {
-    void *buffer = 0;
-    uint64_t size = 0;
-
-    if (bs->allocate_pool(EFI_LOADER_DATA, capacity, &buffer) != EFI_SUCCESS)
-        return 0;
-    if (read_file(root, name, buffer, capacity, &size) != EFI_SUCCESS) {
-        bs->free_pool(buffer);
-        return 0;
-    }
-    *size_out = size;
-    return (uint8_t *)buffer;
+static uint64_t read_le64(const uint8_t *p) {
+    return (uint64_t)read_le32(p) | ((uint64_t)read_le32(p + 4) << 32);
 }
 
 static int load_kernel_elf(const uint8_t *elf, uint64_t elf_size,
@@ -343,56 +272,37 @@ static int load_kernel_elf(const uint8_t *elf, uint64_t elf_size,
     return 0;
 }
 
-static uint32_t load_modules(efi_boot_services_t *bs,
-                             efi_file_protocol_t *root, boot_info_t *bi) {
-    static const uint16_t module_names[BOOT_MODULE_MAX][14] = {
-        u"MODULE0.BIN",  u"MODULE1.BIN",  u"MODULE2.BIN",  u"MODULE3.BIN",
-        u"MODULE4.BIN",  u"MODULE5.BIN",  u"MODULE6.BIN",  u"MODULE7.BIN",
-        u"MODULE8.BIN",  u"MODULE9.BIN",  u"MODULE10.BIN", u"MODULE11.BIN",
-        u"MODULE12.BIN", u"MODULE13.BIN", u"MODULE14.BIN", u"MODULE15.BIN"
-    };
+static uint32_t load_modules(efi_boot_services_t *bs, boot_info_t *bi) {
     uint32_t count = 0;
 
-    for (uint32_t index = 0; index < BOOT_MODULE_MAX; index++) {
+    for (uint32_t index = 0; index < EMBEDDED_MODULE_COUNT; index++) {
+        const uint8_t *src = embedded_modules[index].start;
+        uint64_t size = (uint64_t)(embedded_modules[index].end -
+                                   embedded_modules[index].start);
         uint64_t address = UEFI_LOAD_ADDR + index * UEFI_LOAD_STRIDE;
-        uint64_t size = 0;
-        uint8_t *payload;
-        uint32_t magic, version;
         boot_module_t *desc;
+
+        if (size < 56) continue;
+        if (read_le32(src) != MODULE_IMAGE_MAGIC ||
+            read_le32(src + 4) != MODULE_IMAGE_VERSION)
+            continue;
 
         if (bs->allocate_pages(EFI_ALLOCATE_ADDRESS, EFI_LOADER_DATA,
                                UEFI_MODULE_PAGES, &address) != EFI_SUCCESS)
             continue;
 
-        if (read_file(root, module_names[index],
-                      (void *)(unsigned long)address,
-                      UEFI_MODULE_PAGES * 4096ULL, &size) != EFI_SUCCESS ||
-            size < 56) {
-            bs->free_pages(address, UEFI_MODULE_PAGES);
-            continue;
-        }
-
-        payload = (uint8_t *)(unsigned long)address;
-        magic = (uint32_t)payload[0] | ((uint32_t)payload[1] << 8) |
-                ((uint32_t)payload[2] << 16) | ((uint32_t)payload[3] << 24);
-        version = (uint32_t)payload[4] | ((uint32_t)payload[5] << 8) |
-                  ((uint32_t)payload[6] << 16) | ((uint32_t)payload[7] << 24);
-        if (magic != MODULE_IMAGE_MAGIC || version != MODULE_IMAGE_VERSION) {
-            bs->free_pages(address, UEFI_MODULE_PAGES);
-            continue;
-        }
+        efi_memcpy((void *)(unsigned long)address, src, (efi_uintn)size);
 
         desc = &bi->modules[count];
         for (uint32_t i = 0; i < BOOT_MODULE_NAME_LEN - 1; i++) {
-            desc->name[i] = (char)payload[8 + i];
+            desc->name[i] = (char)src[8 + i];
             if (!desc->name[i]) break;
         }
         desc->name[BOOT_MODULE_NAME_LEN - 1] = 0;
         desc->address = address;
         desc->size = size;
-        desc->entry = 0;
-        desc->flags = (uint32_t)payload[48] | ((uint32_t)payload[49] << 8) |
-                      ((uint32_t)payload[50] << 16) | ((uint32_t)payload[51] << 24);
+        desc->entry = read_le64(src + 40);
+        desc->flags = read_le32(src + 48);
         desc->reserved = 0;
         count++;
     }
@@ -400,39 +310,105 @@ static uint32_t load_modules(efi_boot_services_t *bs,
     return count;
 }
 
-static uint32_t build_e820_map(efi_boot_services_t *bs) {
+typedef struct {
+    uint64_t base;
+    uint64_t len;
+} efi_reserved_range_t;
+
+static void e820_emit(efi_e820_entry_t *out, uint32_t *count,
+                      uint64_t base, uint64_t len, uint32_t type) {
+    if (!len || *count >= 256) return;
+    out[*count].base = base;
+    out[*count].len = len;
+    out[*count].type = type;
+    out[*count].acpi_ext = 0;
+    (*count)++;
+}
+
+/* Firmware reports loader-owned memory as conventional RAM.  Clip those
+ * ranges out of usable entries so the kernel PMM cannot hand them back to
+ * drivers; a reserved entry appended later is not enough because PMM only
+ * clears bits for type-1 entries. */
+static void e820_emit_usable(efi_e820_entry_t *out, uint32_t *count,
+                             uint64_t base, uint64_t len,
+                             const efi_reserved_range_t *reserved,
+                             uint32_t reserved_count) {
+    uint64_t start = base;
+    uint64_t end = base + len;
+
+    for (uint32_t i = 0; i < reserved_count && start < end; i++) {
+        uint64_t rstart = reserved[i].base;
+        uint64_t rend = rstart + reserved[i].len;
+        if (rend <= start || rstart >= end) continue;
+        if (rstart > start)
+            e820_emit(out, count, start, rstart - start, 1U);
+        if (rend >= end) {
+            start = end;
+            break;
+        }
+        start = rend;
+    }
+    if (start < end)
+        e820_emit(out, count, start, end - start, 1U);
+}
+
+static uint32_t build_e820_map(efi_boot_services_t *bs,
+                               uint64_t page_tables_phys) {
     efi_uintn map_size = 0;
     efi_uintn map_key = 0;
     efi_uintn desc_size = 0;
     uint32_t desc_version = 0;
     void *map = 0;
-    efi_e820_entry_t *out = (efi_e820_entry_t *)(unsigned long)E820_MAP_PHYS;
+    volatile uint32_t *hdr = (volatile uint32_t *)(unsigned long)E820_MAP_PHYS;
+    efi_e820_entry_t *out =
+        (efi_e820_entry_t *)(unsigned long)(E820_MAP_PHYS + E820_MAP_HDR_SIZE);
     uint32_t count = 0;
+    const efi_reserved_range_t reserved[] = {
+        { BOOT_INFO_ADDR, BOOT_INFO_PAGES * 4096ULL },
+        { UEFI_STACK_BASE, UEFI_STACK_TOP - UEFI_STACK_BASE },
+        { page_tables_phys, UEFI_PAGE_TABLE_PAGES * 4096ULL },
+    };
+    const uint32_t reserved_count =
+        sizeof(reserved) / sizeof(reserved[0]);
 
-    if (bs->get_memory_map(&map_size, 0, &map_key, &desc_size, &desc_version) != EFI_SUCCESS)
+    efi_status status = bs->get_memory_map(&map_size, 0, &map_key,
+                                           &desc_size, &desc_version);
+    if (status != EFI_BUFFER_TOO_SMALL && status != EFI_SUCCESS)
         return 0;
-    if (bs->allocate_pool(EFI_LOADER_DATA, map_size + 256, &map) != EFI_SUCCESS)
+    map_size += 4096U;  /* allocating the buffer can grow the map */
+    if (bs->allocate_pool(EFI_LOADER_DATA, map_size, &map) != EFI_SUCCESS)
         return 0;
-    if (bs->get_memory_map(&map_size, map, &map_key, &desc_size, &desc_version) != EFI_SUCCESS) {
+    if (bs->get_memory_map(&map_size, map, &map_key, &desc_size,
+                           &desc_version) != EFI_SUCCESS) {
         bs->free_pool(map);
         return 0;
     }
     if (desc_size == 0) desc_size = sizeof(efi_memory_descriptor_t);
 
-    efi_memset(out, 0, 256 * sizeof(*out));
+    efi_memset((void *)(unsigned long)E820_MAP_PHYS, 0,
+               E820_MAP_HDR_SIZE + 256 * sizeof(*out));
     for (efi_uintn offset = 0; offset + desc_size <= map_size && count < 256;
          offset += desc_size) {
         efi_memory_descriptor_t *entry =
             (efi_memory_descriptor_t *)((uint8_t *)map + offset);
         if (entry->number_of_pages == 0) continue;
 
-        out[count].base = entry->physical_start;
-        out[count].len = entry->number_of_pages * 4096ULL;
-        out[count].type = entry->type == 7 ? 1U : 2U;
-        out[count].acpi_ext = 0;
-        count++;
+        if (entry->type == 7)
+            e820_emit_usable(out, &count, entry->physical_start,
+                             entry->number_of_pages * 4096ULL,
+                             reserved, reserved_count);
+        else
+            e820_emit(out, &count, entry->physical_start,
+                      entry->number_of_pages * 4096ULL, 2U);
     }
+
+    for (uint32_t i = 0; i < reserved_count; i++)
+        e820_emit(out, &count, reserved[i].base, reserved[i].len, 2U);
+
     bs->free_pool(map);
+
+    hdr[0] = E820_MAP_MAGIC;
+    hdr[1] = count;
     return count;
 }
 
@@ -447,52 +423,60 @@ static efi_uintn final_memory_map_key(efi_boot_services_t *bs) {
     uint32_t desc_version = 0;
     void *map = 0;
 
-    if (bs->get_memory_map(&map_size, 0, &map_key, &desc_size, &desc_version) != EFI_SUCCESS)
-        return map_key;
-    if (bs->allocate_pool(EFI_LOADER_DATA, map_size + 256, &map) != EFI_SUCCESS)
-        return map_key;
-    bs->get_memory_map(&map_size, map, &map_key, &desc_size, &desc_version);
+    efi_status status = bs->get_memory_map(&map_size, 0, &map_key,
+                                           &desc_size, &desc_version);
+    if (status != EFI_BUFFER_TOO_SMALL && status != EFI_SUCCESS)
+        return 0;
+    map_size += 4096U;
+    if (bs->allocate_pool(EFI_LOADER_DATA, map_size, &map) != EFI_SUCCESS)
+        return 0;
+    if (bs->get_memory_map(&map_size, map, &map_key, &desc_size,
+                           &desc_version) != EFI_SUCCESS)
+        return 0;
     return map_key;
 }
 
-static void setup_page_tables(void) {
-    uint64_t *pml4 = (uint64_t *)(unsigned long)PML4_PHYS;
-    uint64_t *pdpt = (uint64_t *)(unsigned long)PDPT_PHYS;
+static void setup_page_tables(uint64_t pml4_phys) {
+    uint64_t pdpt_phys = pml4_phys + 0x1000U;
+    uint64_t pd_phys_base = pml4_phys + 0x2000U;
+    uint64_t *pml4 = (uint64_t *)(unsigned long)pml4_phys;
+    uint64_t *pdpt = (uint64_t *)(unsigned long)pdpt_phys;
 
-    efi_memset((void *)(unsigned long)PML4_PHYS, 0,
+    /* The pages come from AllocatePages so we never overwrite firmware page
+     * tables that may live at fixed low addresses such as 0x90000. */
+    efi_memset((void *)(unsigned long)pml4_phys, 0,
                UEFI_PAGE_TABLE_PAGES * 4096U);
 
-    pml4[0] = PDPT_PHYS | 3U;     /* identity map low 4 GiB */
-    pml4[511] = PDPT_PHYS | 3U;   /* higher-half map to the same memory */
+    pml4[0] = pdpt_phys | 3U;     /* identity map low 4 GiB */
+    pml4[511] = pdpt_phys | 3U;   /* higher-half map to the same memory */
 
     for (uint64_t i = 0; i < 4; i++) {
-        uint64_t *pd = (uint64_t *)(unsigned long)(PD_PHYS_BASE + i * 4096);
-        uint64_t entry = (PD_PHYS_BASE + i * 4096) | 3U;
+        uint64_t *pd = (uint64_t *)(unsigned long)(pd_phys_base + i * 4096);
 
-        /* Identity PDPT slots 0-3 and higher-half PDPT slots 510-513 both
-         * point at the same page directories, so 0xffffffff80000000+phys
-         * aliases physical memory exactly like the BIOS stage2 map. */
-        pdpt[i] = entry;
-        pdpt[510 + i] = entry;
-
+        pdpt[i] = (pd_phys_base + i * 4096) | 3U;
         for (uint64_t j = 0; j < 512; j++)
-            pd[j] = ((i << 30) | (j << 21)) | 0x83U;
+            pd[j] = ((i << 30) | (j << 21)) | 0x183U;
     }
+
+    /* A PDPT page has only 512 entries.  Use the two valid high-half slots,
+     * 510 and 511, instead of writing past the page into the page directory.
+     * Slot 510 aliases the same 0-1 GiB directory as identity slot 0, so the
+     * kernel's 0xffffffff80200000 entry resolves to physical 0x200000. */
+    pdpt[510] = pd_phys_base | 3U;
+    pdpt[511] = (pd_phys_base + 4096U) | 3U;
 }
 
 efi_status efi_main(void *image_handle, void *system_table_ptr) {
     efi_system_table_t *system_table = (efi_system_table_t *)system_table_ptr;
     efi_boot_services_t *bs;
     efi_text_out_t *con;
-    efi_loaded_image_t *loaded_image = 0;
-    efi_simple_fs_t *fs = 0;
-    efi_file_protocol_t *root = 0;
-    uint8_t *elf = 0;
-    uint64_t elf_size = 0;
+    const uint8_t *elf;
+    uint64_t elf_size;
     uint64_t kernel_entry = 0;
     uint32_t kernel_crc = 0;
+    uint64_t kernel_phys = KERNEL_RESERVE_BASE;
     uint64_t boot_info_phys = BOOT_INFO_ADDR;
-    uint64_t page_tables_phys = PML4_PHYS;
+    uint64_t page_tables_phys = UEFI_PAGE_TABLE_PHYS;
     boot_info_t *bi;
     uint32_t module_count;
     uint32_t e820_count;
@@ -500,60 +484,56 @@ efi_status efi_main(void *image_handle, void *system_table_ptr) {
     uint64_t boot_ticks;
     uint32_t pos = 0;
 
+    (void)image_handle;
     if (!system_table) return EFI_INVALID_PARAMETER;
     bs = (efi_boot_services_t *)system_table->boot_services;
     con = (efi_text_out_t *)system_table->con_out;
     if (!bs) return EFI_INVALID_PARAMETER;
 
     boot_ticks = efi_rdtsc();
-    efi_puts(con, u"Chicago-95 UEFI loader\r\n");
+    efi_puts(con, u"Chicago-95 UEFI loader (embedded payload)\r\n");
 
-    if (bs->handle_protocol(image_handle, (efi_guid_t *)&loaded_image_guid,
-                            (void **)&loaded_image) != EFI_SUCCESS ||
-        !loaded_image || !loaded_image->device_handle) {
-        efi_puts(con, u"Loaded image protocol not found\r\n");
-        return EFI_LOAD_ERROR;
-    }
-    if (bs->handle_protocol(loaded_image->device_handle,
-                            (efi_guid_t *)&simple_fs_guid,
-                            (void **)&fs) != EFI_SUCCESS || !fs) {
-        efi_puts(con, u"Simple file system not found\r\n");
-        return EFI_LOAD_ERROR;
-    }
-    if (fs->open_volume(fs, &root) != EFI_SUCCESS || !root) {
-        efi_puts(con, u"Cannot open EFI root directory\r\n");
-        return EFI_LOAD_ERROR;
-    }
-
-    elf = load_pool_file(bs, root, u"KERNEL.ELF", 1024 * 1024, &elf_size);
-    if (!elf) {
-        efi_puts(con, u"KERNEL.ELF not found\r\n");
-        return EFI_LOAD_ERROR;
-    }
-    if (load_kernel_elf(elf, elf_size, &kernel_entry, &kernel_crc) != 0) {
-        efi_puts(con, u"KERNEL.ELF is not a valid ELF64 image\r\n");
-        bs->free_pool(elf);
-        return EFI_LOAD_ERROR;
-    }
-    bs->free_pool(elf);
-
-    if (bs->allocate_pages(EFI_ALLOCATE_ADDRESS, EFI_LOADER_DATA, 1,
-                           &boot_info_phys) != EFI_SUCCESS) {
-        efi_puts(con, u"Cannot reserve boot info page\r\n");
-        return EFI_LOAD_ERROR;
-    }
+    /* Reserve every physical range the kernel will occupy before asking
+     * firmware for page-table pages, otherwise AllocatePages can hand us the
+     * same memory and setup_page_tables() would zero the kernel image. */
     if (bs->allocate_pages(EFI_ALLOCATE_ADDRESS, EFI_LOADER_DATA,
-                           UEFI_PAGE_TABLE_PAGES,
-                           &page_tables_phys) != EFI_SUCCESS) {
-        efi_puts(con, u"Cannot reserve UEFI page tables\r\n");
+                           KERNEL_RESERVE_PAGES,
+                           &kernel_phys) != EFI_SUCCESS ||
+        kernel_phys != KERNEL_RESERVE_BASE) {
+        efi_puts(con, u"Cannot reserve kernel image pages\r\n");
+        return EFI_LOAD_ERROR;
+    }
+
+    elf = _binary_kernel_elf_start;
+    elf_size = (uint64_t)(_binary_kernel_elf_end - _binary_kernel_elf_start);
+    if (load_kernel_elf(elf, elf_size, &kernel_entry, &kernel_crc) != 0) {
+        efi_puts(con, u"Embedded kernel ELF is invalid\r\n");
+        return EFI_LOAD_ERROR;
+    }
+
+    if (bs->allocate_pages(EFI_ALLOCATE_ADDRESS, EFI_LOADER_DATA,
+                           BOOT_INFO_PAGES,
+                           &boot_info_phys) != EFI_SUCCESS ||
+        boot_info_phys != BOOT_INFO_ADDR) {
+        efi_puts(con, u"Cannot reserve boot info and E820 pages\r\n");
         return EFI_LOAD_ERROR;
     }
 
     bi = (boot_info_t *)(unsigned long)boot_info_phys;
     efi_memset(bi, 0, sizeof(*bi));
 
-    module_count = load_modules(bs, root, bi);
-    e820_count = build_e820_map(bs);
+    module_count = load_modules(bs, bi);
+
+    /* Use a fixed high physical range that is above all boot payloads and
+     * below the firmware-loaded application image. */
+    if (bs->allocate_pages(EFI_ALLOCATE_ADDRESS, EFI_LOADER_DATA,
+                           UEFI_PAGE_TABLE_PAGES,
+                           &page_tables_phys) != EFI_SUCCESS ||
+        page_tables_phys != UEFI_PAGE_TABLE_PHYS) {
+        efi_puts(con, u"Cannot reserve UEFI page tables\r\n");
+        return EFI_LOAD_ERROR;
+    }
+    e820_count = build_e820_map(bs, page_tables_phys);
 
     bi->magic = BOOT_INFO_MAGIC;
     bi->version = BOOT_INFO_VERSION;
@@ -568,7 +548,7 @@ efi_status efi_main(void *image_handle, void *system_table_ptr) {
     bi->boot_ticks = efi_rdtsc() - boot_ticks;
 
     {
-        const char id[] = "Chicago-95/UEFI v1.0";
+        const char id[] = "Chicago-95/UEFI v1.1";
         for (uint32_t i = 0; i < sizeof(id) - 1; i++) bi->boot_loader[i] = id[i];
     }
 
@@ -578,7 +558,7 @@ efi_status efi_main(void *image_handle, void *system_table_ptr) {
     pos = cmd_append(bi->kernel_cmdline, pos, " crc=0x");
     pos = cmd_append_hex32(bi->kernel_cmdline, pos, kernel_crc);
     pos = cmd_append(bi->kernel_cmdline, pos, " ticks=");
-    pos = cmd_append_u64(bi->kernel_cmdline, pos, boot_ticks);
+    pos = cmd_append_u64(bi->kernel_cmdline, pos, bi->boot_ticks);
     pos = cmd_append(bi->kernel_cmdline, pos, " names=");
     for (uint32_t i = 0; i < module_count; i++) {
         if (i) pos = cmd_append(bi->kernel_cmdline, pos, ",");
@@ -587,10 +567,15 @@ efi_status efi_main(void *image_handle, void *system_table_ptr) {
 
     efi_puts(con, u"Starting Chicago-95 kernel...\r\n");
     map_key = final_memory_map_key(bs);
-    if (bs->exit_boot_services(image_handle, map_key) != EFI_SUCCESS)
-        return EFI_LOAD_ERROR;
+    /* No boot-service or protocol calls may happen between the final
+     * GetMemoryMap and ExitBootServices or the map key becomes stale. */
+    {
+        efi_status status = bs->exit_boot_services(image_handle, map_key);
+        if (status != EFI_SUCCESS)
+            return status;
+    }
 
-    setup_page_tables();
+    setup_page_tables(page_tables_phys);
 
     __asm__ volatile(
         "cli\n"
@@ -600,7 +585,7 @@ efi_status efi_main(void *image_handle, void *system_table_ptr) {
         "mov %2, %%rdi\n"
         "jmp *%3\n"
         :
-        : "r"(page_tables_phys), "r"((uint64_t)UEFI_STACK_TOP),
+        : "r"(page_tables_phys), "r"((uint64_t)UEFI_KERNEL_RSP),
           "r"((uint64_t)boot_info_phys), "r"(kernel_entry)
         : "rbp", "rdi", "memory"
     );

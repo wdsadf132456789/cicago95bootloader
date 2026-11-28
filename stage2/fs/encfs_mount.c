@@ -36,11 +36,21 @@ static void encfs_derive_key(uint8_t out_key[ENCFS_KEY_SIZE]) {
     uint8_t key_material[64];
     uint32_t idx = 0;
 
+    /* RDRAND is not universal (e.g. QEMU's default qemu64 CPU).  Check CPUID
+     * before executing it; an unsupported RDRAND raises #UD. */
+    uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
+    __asm__ volatile("cpuid"
+                     : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
+                     : "a"(1U), "c"(0U));
+    (void)eax; (void)ebx; (void)edx;
+    const int have_rdrand = (ecx & (1U << 30)) != 0;
+
     /* Gather 32 bytes of hardware randomness via RDRAND/RDTSC */
     for (uint32_t i = 0; i < 8; i++) {
-        uint64_t val;
-        __asm__ volatile("rdrand %0" : "=r"(val) : : "cc");
-        /* Fallback to TSC if RDRAND not available */
+        uint64_t val = 0;
+        if (have_rdrand)
+            __asm__ volatile("rdrand %0" : "=r"(val) : : "cc");
+        /* Fallback to TSC if RDRAND is unavailable or fails */
         if (val == 0) val = ring0_rdtsc() ^ ((uint64_t)i * 0x123456789ABCDEFULL);
         key_material[idx++] = (uint8_t)(val & 0xFF);
         key_material[idx++] = (uint8_t)((val >> 8) & 0xFF);

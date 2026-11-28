@@ -712,9 +712,16 @@ static void shell_dispatch(int argc, char args[SHELL_MAX_ARGS][64]) {
 int shell_init(void) {
     shell_memset(&shell, 0, sizeof(shell_state_t));
 
-    /* Generate session ID from hardware entropy */
-    uint64_t sid;
-    __asm__ volatile("rdrand %0" : "=r"(sid) : : "cc");
+    /* Generate session ID from hardware entropy.  RDRAND is optional; CPUs
+     * without it would fault with #UD, so gate it behind CPUID. */
+    uint64_t sid = 0;
+    uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
+    __asm__ volatile("cpuid"
+                     : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
+                     : "a"(1U), "c"(0U));
+    (void)eax; (void)ebx; (void)edx;
+    if (ecx & (1U << 30))
+        __asm__ volatile("rdrand %0" : "=r"(sid) : : "cc");
     if (sid == 0) sid = ring0_rdtsc();
     shell.session.session_id = (uint32_t)(sid & 0xFFFFFFFF);
 

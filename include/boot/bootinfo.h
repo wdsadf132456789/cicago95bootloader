@@ -6,6 +6,20 @@
 #define BOOT_INFO_ADDR  0x7000ULL
 #define MSR_ADDR        0x700
 
+/* E820 map ABI: magic, entry count, then 24-byte packed entries. */
+#define E820_MAP_ADDR      0x8000ULL
+#define E820_MAP_MAGIC     0x30323845U  /* "E820" */
+#define E820_MAP_HDR_SIZE  8U
+
+/* BIOS stage2 builds the map in scratch RAM above its BSS, then publishes a
+ * copy at E820_MAP_ADDR immediately before handing off to stage4. */
+#define BIOS_E820_SCRATCH  0x00E10000ULL
+
+/* BIOS stage2 long-mode page tables, clear of the loaded image and BSS. */
+#define BIOS_PML4_ADDR     0x00E12000ULL
+#define BIOS_PDPT_ADDR     0x00E13000ULL
+#define BIOS_PD_ADDR       0x00E14000ULL
+
 #define BOOT_INFO_MAGIC   0x46494243U  /* "CBIF" */
 #define BOOT_INFO_VERSION 3U
 

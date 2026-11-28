@@ -172,7 +172,9 @@ static int e1000_find_pci(uint8_t *bus_out, uint8_t *dev_out) {
 }
 
 /* ---- Memory allocation (simple bump allocator) ---- */
-static uint32_t bump_alloc_pos = 0x200000;  /* Start at 2MB */
+/* Never hand out the kernel load address (0x200000) or stage2 .bss.  128MB is
+ * above every boot image and is mapped by the stage2 VMM. */
+static uint32_t bump_alloc_pos = 0x08000000;
 
 static void *bump_alloc(uint32_t size, uint32_t align) {
     uint32_t aligned = (bump_alloc_pos + align - 1) & ~(align - 1);

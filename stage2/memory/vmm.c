@@ -5,10 +5,13 @@
  */
 
 #include "memory/memory.h"
+#include "boot/bootinfo.h"
 
-static page_entry_t *vmm_pml4 = (page_entry_t *)0x1000;
-static page_entry_t *vmm_kpdpt = (page_entry_t *)0x2000;
-static page_entry_t *vmm_kpd   = (page_entry_t *)0x3000;
+/* Must match the tables installed by enter_long_mode().  The old 0x1000/
+ * 0x2000/0x3000 addresses overlapped stage2 code. */
+static page_entry_t *vmm_pml4  = (page_entry_t *)(uintptr_t)BIOS_PML4_ADDR;
+static page_entry_t *vmm_kpdpt = (page_entry_t *)(uintptr_t)BIOS_PDPT_ADDR;
+static page_entry_t *vmm_kpd   = (page_entry_t *)(uintptr_t)BIOS_PD_ADDR;
 
 /* ---- Physical page allocator helpers (uses PMM) ---- */
 extern void *pmm_alloc_page(void);
@@ -112,45 +115,25 @@ int vmm_init(void) {
         pte_set_frame(&first_pt[i], (uint64_t)(i * PAGE_SIZE));
     }
 
-    for (uint64_t addr = 0; addr < 0x100000000ULL; addr += 0x200000) {
-        uint32_t pdpt_idx = (addr >> 39) & 0x1FF;
-        uint32_t pd_idx   = (addr >> 30) & 0x1FF;
-
-        if (pdpt_idx == 0 && pd_idx == 0) continue;
-
-        page_entry_t *pdpt = vmm_get_pdpt(vmm_pml4, addr, 1);
+    /* Identity-map the first 4GiB with 2MiB pages.  Use the proper hierarchy
+     * indices: PML4[va47:39] -> PDPT[va38:30] -> PD[va29:21].  The previous
+     * loop indexed PDPT with the PML4 index and PD with the PDPT index, so
+     * MMIO such as the local APIC at 0xFEE00000 stayed unmapped. */
+    for (uint64_t phys = 0; phys < 0x100000000ULL; phys += 0x200000ULL) {
+        page_entry_t *pdpt = vmm_get_pdpt(vmm_pml4, phys, 1);
         if (!pdpt) return -1;
+        page_entry_t *pd = vmm_get_pd(pdpt, phys, 1);
+        if (!pd) return -1;
 
-        if (pdpt[pdpt_idx].present && !pdpt[pdpt_idx].huge) {
-            page_entry_t *pd = (page_entry_t *)((uint64_t)pdpt[pdpt_idx].frame << PAGE_SHIFT);
-            if (pd[pd_idx].huge) continue;
-            page_entry_t *pt = vmm_alloc_table();
-            if (!pt) return -1;
-            for (int i = 0; i < 512; i++) {
-                pt[i].present = 1;
-                pt[i].rw = 1;
-                pt[i].user = 0;
-                pt[i].global = 1;
-                pte_set_frame(&pt[i], addr + (uint64_t)i * PAGE_SIZE);
-            }
-            pd[pd_idx].huge = 0;
-            pd[pd_idx].present = 1;
-            pd[pd_idx].rw = 1;
-            pte_set_frame(&pd[pd_idx], (uint64_t)pt);
-        } else if (pdpt[pdpt_idx].huge) {
-            continue;
-        } else {
-            page_entry_t *pd = vmm_alloc_table();
-            if (!pd) return -1;
-            pdpt[pdpt_idx].present = 1;
-            pdpt[pdpt_idx].rw = 1;
-            pte_set_frame(&pdpt[pdpt_idx], (uint64_t)pd);
-            pd[pd_idx].present = 1;
-            pd[pd_idx].rw = 1;
-            pd[pd_idx].huge = 1;
-            pd[pd_idx].global = 1;
-            pte_set_frame(&pd[pd_idx], addr);
-        }
+        uint32_t pd_idx = (phys >> 21) & 0x1FF;
+        if (pd[pd_idx].huge) continue;
+
+        pd[pd_idx].present = 1;
+        pd[pd_idx].rw = 1;
+        pd[pd_idx].user = 0;
+        pd[pd_idx].global = 1;
+        pd[pd_idx].huge = 1;
+        pte_set_frame(&pd[pd_idx], phys);
     }
 
     /*

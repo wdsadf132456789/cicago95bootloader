@@ -1,5 +1,6 @@
 #include "boot/pre_init.h"
 #include "boot/security.h"
+#include "boot/bootinfo.h"
 #include <stdint.h>
 
 typedef struct {
@@ -231,8 +232,11 @@ int pre_init_cpu_fingerprint(preinit_cpu_fingerprint_t *fp) {
 }
 
 int pre_init_memory_fingerprint(preinit_memory_fingerprint_t *fp) {
-    uint32_t count = *(volatile uint32_t *)0x8000;
-    e820_entry_t *map = (e820_entry_t *)0x8004;
+    const volatile uint32_t *hdr =
+        (const volatile uint32_t *)(uintptr_t)BIOS_E820_SCRATCH;
+    uint32_t count = (hdr[0] == E820_MAP_MAGIC) ? hdr[1] : 0;
+    e820_entry_t *map =
+        (e820_entry_t *)(uintptr_t)(BIOS_E820_SCRATCH + E820_MAP_HDR_SIZE);
 
     fp->e820_entries = count;
     fp->total_ram    = 0;
@@ -256,7 +260,9 @@ int pre_init_memory_fingerprint(preinit_memory_fingerprint_t *fp) {
         }
     }
 
-    fp->e820_crc32 = pre_init_crc32((const void *)0x8000, 4 + count * sizeof(e820_entry_t));
+    fp->e820_crc32 = pre_init_crc32(
+        (const void *)(uintptr_t)BIOS_E820_SCRATCH,
+        E820_MAP_HDR_SIZE + count * sizeof(e820_entry_t));
 
     for (uint32_t i = 0; i < count; i++) {
         for (uint32_t j = i + 1; j < count; j++) {

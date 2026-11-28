@@ -14,4 +14,8 @@ void _start(boot_info_t *boot_info) {
     }
     kernel_boot_info_init(boot_info);
     kernel_main();
+
+    /* Stage 3 enters the kernel with jmp, so returning here would resume
+     * stage 3 with stale boot state.  Never fall through. */
+    for (;;) hlt();
 }

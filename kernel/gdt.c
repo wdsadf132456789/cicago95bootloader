@@ -45,7 +45,7 @@ void gdt_init(void) {
     tss_desc[9] = (base >> 40) & 0xFF;
     tss_desc[10] = (base >> 48) & 0xFF;
 
-    gdt_flush();
+    gdt_flush(&gdt_ptr);
     tss_flush();
 }
 

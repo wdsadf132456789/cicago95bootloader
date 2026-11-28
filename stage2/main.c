@@ -20,6 +20,7 @@
 #include "boot/ring0_init.h"
 #include "boot/fs_menu.h"
 #include "boot/pre_init.h"
+#include "boot/bootinfo.h"
 #include "shell/shell.h"
 #include "gui/gui.h"
 #include "security/john/john_core.h"
@@ -83,21 +84,20 @@ static inline uint32_t inl(uint16_t port) {
 /* Stage2 is emitted as a plain binary without its .bss section: the linker
  * places the ~14 MB of static data at 0x7E300.._end, far beyond the ~523 KB
  * image that stage1 loads into RAM.  Everything past the binary's tail is
- * whatever was left in memory, so globals must be zeroed at entry.  The
- * range skips the stage3 image that stage1 already parked at 0x100000. */
+ * whatever was left in memory, so globals must be zeroed at entry.  Leave the
+ * 0x100000..0x104400 window alone: stage3 is loaded there later, and the
+ * compiler-generated bulk-zero loop faults when that window is included. */
 static void zero_bss(void) {
     extern char __bss_start[], _end[];
     uintptr_t b = (uintptr_t)__bss_start;
     uintptr_t e = (uintptr_t)_end;
     uintptr_t cur;
 
-    for (cur = b; cur < e; cur += 4) {
-        if (cur >= 0x100000 && cur < 0x104400) {
-            cur = 0x1043FC;
-            continue;
-        }
+    /* The linker script places .bss at 16MB, above every boot load address.
+     * The old default placement crossed the 0xF0000 BIOS ROM window, where
+     * writes are discarded, leaving globals uninitialized. */
+    for (cur = b; cur < e; cur += 4)
         *(volatile uint32_t *)cur = 0;
-    }
 }
 
 static inline uint64_t rdtsc(void) {
@@ -386,14 +386,18 @@ static void boot_args_parse(void) {
 /* Memory detection (E820)                                                   */
 /* ======================================================================== */
 
-#define E820_MAP_ADDR    0x8000
+/* Build the table in scratch RAM above the BSS.  Writing it at E820_MAP_ADDR
+ * here would overwrite stage2 .text at 0x8000 and corrupt later calls. */
 #define E820_MAX_ENTRIES 256
 
-static mem_e820_entry_t *e820_map = (mem_e820_entry_t *)E820_MAP_ADDR;
+static mem_e820_entry_t *e820_map =
+    (mem_e820_entry_t *)(uintptr_t)(BIOS_E820_SCRATCH + E820_MAP_HDR_SIZE);
 static uint32_t e820_count = 0;
 
+/* 64-bit trampoline in entry.asm used only for the final stage4 handoff. */
+extern void stage2_jump_stage4(void);
+
 static void serial_puts(const char *s);
-static void serial_puthex(uint64_t val);
 
 static uint8_t cmos_read(uint8_t reg) {
     outb(0x70, reg | 0x80);   /* disable NMI */
@@ -423,6 +427,10 @@ static uint64_t probe_memory_top(void) {
 
 static void detect_memory(void) {
     uint64_t top = probe_memory_top();
+
+    volatile uint32_t *hdr = (volatile uint32_t *)(uintptr_t)BIOS_E820_SCRATCH;
+    hdr[0] = E820_MAP_MAGIC;
+    hdr[1] = 0;
 
     uint32_t idx = 0;
 
@@ -454,6 +462,21 @@ static void detect_memory(void) {
     }
 
     e820_count = idx;
+    hdr[1] = e820_count;
+}
+
+/* Publish the E820 header plus entries at the ABI address.  Keep this inlined
+ * into stage2_entry (which lives below 0x4000): after this copy the old
+ * 0x8000..0x8100 code bytes are gone, so no function above that range may be
+ * called again. */
+static inline __attribute__((always_inline)) void publish_e820_map(void) {
+    volatile uint8_t *dst = (volatile uint8_t *)(uintptr_t)E820_MAP_ADDR;
+    const volatile uint8_t *src =
+        (const volatile uint8_t *)(uintptr_t)BIOS_E820_SCRATCH;
+    uint32_t bytes = E820_MAP_HDR_SIZE + e820_count * sizeof(*e820_map);
+
+    for (uint32_t i = 0; i < bytes; i++)
+        dst[i] = src[i];
 }
 
 /* ======================================================================== */
@@ -567,18 +590,24 @@ static gdt64_entry_t gdt64[4];
 static gdt_ptr_t gdt64_ptr;
 
 static void enter_long_mode(void) {
-    /* Set up identity-mapped page tables for first 2MB */
-    uint64_t *pml4 = (uint64_t *)0x1000;
-    uint64_t *pdpt  = (uint64_t *)0x2000;
-    uint64_t *pd    = (uint64_t *)0x3000;
+    /* Place page tables above the BSS.  The old 0x1000/0x2000/0x3000 tables
+     * overlapped stage2 .text, so clearing them overwrote the loop itself. */
+    uint64_t *pml4 = (uint64_t *)(uintptr_t)BIOS_PML4_ADDR;
+    uint64_t *pdpt  = (uint64_t *)(uintptr_t)BIOS_PDPT_ADDR;
+    uint64_t *pd    = (uint64_t *)(uintptr_t)BIOS_PD_ADDR;
 
     for (uint32_t i = 0; i < 512; i++) {
         pml4[i] = 0; pdpt[i] = 0; pd[i] = 0;
     }
 
-    pml4[0] = 0x2003;      /* PML4 -> PDPT */
-    pdpt[0] = 0x3003;      /* PDPT -> PD */
-    pd[0]   = 0x83;        /* PD -> 2MB page, present, r/w */
+    pml4[0] = BIOS_PDPT_ADDR | 3;  /* PML4 -> PDPT */
+    pdpt[0] = BIOS_PD_ADDR | 3;    /* PDPT -> PD */
+
+    /* Identity-map the first 32MB: stage2 .bss now lives at 0x1000000 and
+     * extends past 0x1D00000, while the stack, stage3, kernel and modules sit
+     * below it.  The old 8-entry map stopped exactly at the BSS boundary. */
+    for (uint32_t i = 0; i < 16; i++)
+        pd[i] = 0x83 | ((uint64_t)i << 21);  /* 2MB present, r/w pages */
 
     /* Enable PAE + PGE + PCE */
     uint32_t cr4;
@@ -605,32 +634,35 @@ static void enter_long_mode(void) {
     gdt64[0].limit = 0; gdt64[0].base_low = 0; gdt64[0].base_mid = 0;
     gdt64[0].access = 0; gdt64[0].granularity = 0; gdt64[0].base_high = 0;
 
+    /* Selector 0x08: 32-bit compatibility code.  Stage2 is compiled as i386,
+     * so it must keep 32-bit instruction semantics while paging is on. */
     gdt64[1].limit = 0xFFFF; gdt64[1].base_low = 0; gdt64[1].base_mid = 0;
-    gdt64[1].access = 0x9A; gdt64[1].granularity = 0xAF; gdt64[1].base_high = 0;
+    gdt64[1].access = 0x9A; gdt64[1].granularity = 0xCF; gdt64[1].base_high = 0;
 
     gdt64[2].limit = 0xFFFF; gdt64[2].base_low = 0; gdt64[2].base_mid = 0;
     gdt64[2].access = 0x92; gdt64[2].granularity = 0xCF; gdt64[2].base_high = 0;
 
-    gdt64[3].limit = 0; gdt64[3].base_low = 0; gdt64[3].base_mid = 0;
-    gdt64[3].access = 0; gdt64[3].granularity = 0; gdt64[3].base_high = 0;
+    /* Selector 0x18: 64-bit code used only by stage2_jump_stage4. */
+    gdt64[3].limit = 0xFFFF; gdt64[3].base_low = 0; gdt64[3].base_mid = 0;
+    gdt64[3].access = 0x9A; gdt64[3].granularity = 0xAF; gdt64[3].base_high = 0;
 
     gdt64_ptr.limit = sizeof(gdt64) - 1;
     gdt64_ptr.base = (uint32_t)&gdt64;
 
-    /* Far jump to 64-bit code */
+    /* Far jump through the compatibility-mode descriptor.  Long mode is
+     * active (EFER.LME + paging), but CS remains a 32-bit code segment so the
+     * rest of stage2 can keep executing its i386 machine code. */
     asm volatile(
         "lgdt %0\n"
-        "ljmp $0x08, $.lm64_entry\n"
-        ".code64\n"
-        ".lm64_entry:\n"
-        "mov $0x10, %%rax\n"
-        "mov %%rax, %%ds\n"
-        "mov %%rax, %%es\n"
-        "mov %%rax, %%fs\n"
-        "mov %%rax, %%gs\n"
-        "mov %%rax, %%ss\n"
-        ".code32\n"
-        : : "m"(gdt64_ptr) : "rax"
+        "ljmp $0x08, $.lm32_compat_entry\n"
+        ".lm32_compat_entry:\n"
+        "mov $0x10, %%eax\n"
+        "mov %%ax, %%ds\n"
+        "mov %%ax, %%es\n"
+        "mov %%ax, %%fs\n"
+        "mov %%ax, %%gs\n"
+        "mov %%ax, %%ss\n"
+        : : "m"(gdt64_ptr) : "eax"
     );
 }
 
@@ -647,26 +679,47 @@ static int disk_read_sectors(uint8_t drive, uint64_t lba, uint32_t count,
     uint8_t *buf = (uint8_t *)phys_addr;
     uint16_t io = ATA_PRIMARY_IO;
 
+    /* Wait for the controller to be idle before selecting the drive and
+     * programming LBA/count.  Without this, a READ SECTORS command issued for
+     * the previous buffer can still be in progress; the register writes are
+     * ignored and the next transfer uses stale LBA state. */
     for (volatile int i = 0; i < 1000; i++) inb(io + 7);
 
-    outb(io + 1, (uint8_t)count);
-    outb(io + 2, lba & 0xFF);
-    outb(io + 3, (lba >> 8) & 0xFF);
-    outb(io + 4, (lba >> 16) & 0xFF);
-    outb(io + 6, 0xE0 | ((lba >> 24) & 0x0F));
-    outb(io + 7, 0x20);  /* READ SECTORS */
+    outb(io + 6, 0xE0 | ((lba >> 24) & 0x0F));   /* select master, LBA mode */
+    for (volatile int i = 0; i < 100; i++) inb(io + 7);
+
+    int timeout = 10000000;
+    uint8_t status;
+    do {
+        status = inb(io + 7);
+        if (status & 0x01) return 0;
+        if (--timeout <= 0) return 0;
+    } while ((status & 0x80) || !(status & 0x40));
+
+    outb(io + 2, (uint8_t)count);        /* sector count */
+    outb(io + 3, lba & 0xFF);            /* LBA low */
+    outb(io + 4, (lba >> 8) & 0xFF);     /* LBA mid */
+    outb(io + 5, (lba >> 16) & 0xFF);    /* LBA high */
+    outb(io + 7, 0x20);                  /* READ SECTORS */
 
     for (uint32_t s = 0; s < count; s++) {
-        int timeout = 10000000;
-        uint8_t status;
+        timeout = 10000000;
         do {
             status = inb(io + 7);
             if (status & 0x01) return 0;          /* error */
             if (--timeout <= 0) return 0;         /* stalled */
-        } while ((status & 0x08) == 0);           /* wait for DRQ */
+        } while ((status & 0x80) || !(status & 0x08));  /* BSY=0, DRQ=1 */
 
-        asm volatile("rep insw" : "+D"(buf) : "d"(io), "c"(256) : "memory");
-        inb(io + 7);  /* clear INTRQ for the next sector */
+        /* String I/O honors DF; BIOS/firmware state can leave it set, which
+         * would fill the destination backwards. */
+        asm volatile("cld; rep insw" : "+D"(buf) : "d"(io), "c"(256) : "memory");
+
+        timeout = 10000000;
+        do {
+            status = inb(io + 7);
+            if (status & 0x01) return 0;
+            if (--timeout <= 0) return 0;
+        } while (status & 0x80);                  /* wait for BSY to clear */
     }
     return 1;
 }
@@ -678,6 +731,10 @@ static int disk_read_sectors(uint8_t drive, uint64_t lba, uint32_t count,
 #define KERNEL_LBA         0x1000    /* Sector offset for kernel */
 #define KERNEL_PHYS_BASE   0x200000  /* Physical address 0x200000 (2MB) */
 #define KERNEL_MAX_SECTORS 2048      /* 1MB */
+
+#define STAGE3_LBA         0x0400    /* Sector offset for stage3 */
+#define STAGE3_PHYS_BASE   0x100000  /* Physical address 0x100000 (1MB) */
+#define STAGE3_SECTORS     64        /* 32KB */
 
 #define STAGE4_LBA         0x3000    /* Sector offset for stage4 */
 #define STAGE4_PHYS_BASE   0x20000   /* Physical address 0x20000 (128KB) */
@@ -700,6 +757,11 @@ static uint8_t load_kernel(uint8_t drive) {
     }
 
     return 1;
+}
+
+static uint8_t load_stage3(uint8_t drive) {
+    return disk_read_sectors(drive, STAGE3_LBA, STAGE3_SECTORS,
+                             STAGE3_PHYS_BASE);
 }
 
 static uint8_t load_stage4(uint8_t drive) {
@@ -875,18 +937,6 @@ static void serial_puts(const char *s) {
 }
 
 void s2_log(const char *s) { serial_puts(s); }
-
-static void serial_puthex(uint64_t val) {
-    const char hex[] = "0123456789ABCDEF";
-    int started = 0;
-    for (int i = 60; i >= 0; i -= 4) {
-        int d = (val >> i) & 0xF;
-        if (d || started || i == 0) {
-            serial_putc(hex[d]);
-            started = 1;
-        }
-    }
-}
 
 /* ======================================================================== */
 /* VGA helper: print a number as decimal string                             */
@@ -1129,8 +1179,11 @@ static void init_brainfs(void) {
 /* ======================================================================== */
 
 void stage2_entry(uint8_t boot_drive) {
-    zero_bss();
+    /* Mask the PIC before touching anything else: the BIOS may leave IRQ0
+     * unmasked, and an interrupt delivered before the IDT is installed causes
+     * #GP -> #DF -> triple fault. */
     quiesce_interrupts();
+    zero_bss();
     enable_sse();
     uint8_t white = VGA_COLOR(VGA_COLOR_WHITE, VGA_COLOR_BLACK);
     uint8_t cyan  = VGA_COLOR(VGA_COLOR_LIGHT_CYAN, VGA_COLOR_BLACK);
@@ -1451,17 +1504,24 @@ void stage2_entry(uint8_t boot_drive) {
     vga_text_puts("  [Other] Fish Shell (terminal)\n", cyan);
     vga_text_puts("\nPress G for GUI, or any other key for terminal...\n", yellow);
 
-    /* Wait briefly for key */
+    /* Honor the configured boot timeout.  With no key press, continue to the
+     * kernel instead of dropping into an interactive shell forever. */
     uint64_t gui_start = rdtsc();
+    uint64_t gui_timeout = (uint64_t)boot_cfg.timeout_ms * tsc_per_ms;
+    int user_selected = 0;
     int use_gui = 0;
-    while (rdtsc() - gui_start < 3000000000ULL) { /* 3 second timeout */
+    while (rdtsc() - gui_start < gui_timeout) {
         if (kbd_available()) {
             int c = kbd_getchar();
+            user_selected = 1;
             if (c == 'G' || c == 'g') {
                 use_gui = 1;
             }
             break;
         }
+    }
+    if (!user_selected) {
+        vga_text_puts("\nNo input received; automatically booting kernel...\n", yellow);
     }
 
     if (use_gui) {
@@ -1478,7 +1538,7 @@ void stage2_entry(uint8_t boot_drive) {
         }
     }
 
-    if (!use_gui) {
+    if (user_selected && !use_gui) {
         /* ---- Phase 16b: Fish shell (.onion session via Tor) ---- */
         vga_text_puts("\nStarting fish shell session...\n", white);
         if (fish_init() == 0) {
@@ -1535,7 +1595,17 @@ void stage2_entry(uint8_t boot_drive) {
         }
     }
 
-    /* ---- Phase 17.5: Load Stage 4 (integrity verifier) ---- */
+    /* ---- Phase 17.5: Load Stage 3 and Stage 4 ---- */
+    vga_text_puts("  Loading stage3...\n", white);
+    if (!load_stage3(boot_drive)) {
+        vga_text_puts("STAGE3 LOAD FAILED\n", red);
+        serial_puts("[ERR] Stage3 load failed from drive ");
+        serial_putc('0' + boot_drive);
+        serial_puts("\n");
+        while(1) asm volatile("hlt");
+    }
+    vga_text_puts("  Stage3: loaded at 0x100000\n", green);
+
     vga_text_puts("  Loading stage4...\n", white);
     if (!load_stage4(boot_drive)) {
         vga_text_puts("  Stage4: not found, skipping\n", yellow);
@@ -1587,13 +1657,13 @@ void stage2_entry(uint8_t boot_drive) {
     /* ---- Phase 19: Launch Stage 4 (integrity verifier) -> Stage 3 -> Kernel ---- */
     vga_text_puts("\nLaunching stage4...\n", white);
 
+    publish_e820_map();
+
     serial_puts("[BOOT] Jumping to stage4 at 0x20000\n");
 
-    /* Jump to Stage 4 entry point (integrity verifier) */
-    /* Stage4 verifies kernel integrity, then jumps to Stage 3 at 0x10000 */
-    /* Stage 3 (loader.c) parses the ELF kernel and launches it */
-    void (*stage4_entry)(void) = (void(*)(void))(0x20000);
-    stage4_entry();
+    /* Switch to the 64-bit trampoline.  Stage4 verifies kernel integrity,
+     * then jumps to Stage3 at 0x100000, which launches the kernel. */
+    asm volatile("ljmp $0x18, $stage2_jump_stage4\n" : : : "memory");
 
     /* Should never reach here */
     serial_puts("[ERR] Kernel returned — halting\n");

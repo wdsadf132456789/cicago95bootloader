@@ -47,22 +47,32 @@ uint8_t *elf_find_in_memory(void) {
 }
 
 uint32_t elf_load_all(const uint8_t *elf_base) {
-    elf64_ehdr_t *ehdr = (elf64_ehdr_t *)elf_base;
-    elf64_phdr_t *phdr = (elf64_phdr_t *)(elf_base + ehdr->e_phoff);
+    /* The kernel ELF is loaded at 0x200000 and its PT_LOAD destination is
+     * also 0x200000.  Copying the first segment overwrites the ELF header and
+     * program headers, so snapshot them before touching any destination. */
+    elf64_ehdr_t ehdr = *(const elf64_ehdr_t *)elf_base;
+    elf64_phdr_t phdrs[32];
+    uint16_t nphdr = ehdr.e_phnum > 32 ? 32 : ehdr.e_phnum;
+    for (uint16_t i = 0; i < nphdr; i++) {
+        const uint8_t *src = elf_base + ehdr.e_phoff +
+                             (uint64_t)i * ehdr.e_phentsize;
+        phdrs[i] = *(const elf64_phdr_t *)src;
+    }
+
     uint32_t count = 0;
-    for (uint16_t i = 0; i < ehdr->e_phnum; i++) {
-        if (phdr[i].p_type == PT_LOAD) {
+    for (uint16_t i = 0; i < nphdr; i++) {
+        if (phdrs[i].p_type == PT_LOAD) {
             cons_color("    Segment ", COL_DEFAULT);
             cons_dec32(i);
             cons_color(": vaddr=0x", COL_DEFAULT);
-            cons_hex64(phdr[i].p_vaddr);
+            cons_hex64(phdrs[i].p_vaddr);
             cons_color(" size=0x", COL_DEFAULT);
-            cons_hex64(phdr[i].p_memsz);
+            cons_hex64(phdrs[i].p_memsz);
             cons_color(" -> paddr=0x", COL_DEFAULT);
-            elf_load_segment(&phdr[i], elf_base);
-            uint64_t pa = phdr[i].p_paddr ? phdr[i].p_paddr :
-                (phdr[i].p_vaddr >= KERNEL_BASE ?
-                 phdr[i].p_vaddr - KERNEL_BASE : phdr[i].p_vaddr);
+            elf_load_segment(&phdrs[i], elf_base);
+            uint64_t pa = phdrs[i].p_paddr ? phdrs[i].p_paddr :
+                (phdrs[i].p_vaddr >= KERNEL_BASE ?
+                 phdrs[i].p_vaddr - KERNEL_BASE : phdrs[i].p_vaddr);
             cons_hex64(pa);
             cons_puts("\n");
             count++;

@@ -43,10 +43,11 @@ static void keyboard_leds(void) {
 }
 
 void keyboard_init(void) {
+    /* Drain stale output from the controller.  Do not re-program the active
+     * scancode set: firmware may leave the i8042 in a state where the 0xF0
+     * command resets the machine, and the driver's tables are for set 1. */
     while (inb(0x64) & 1) inb(0x60);
-    outb(0x64, 0xF0);
     io_wait();
-    outb(0x60, 0x02);
     keyboard_leds();
 }
 

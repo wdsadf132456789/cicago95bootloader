@@ -22,7 +22,9 @@ set(UEFI_EFI "${UEFI_DIR}/BOOTX64.EFI")
 set(UEFI_IMG "${CMAKE_BINARY_DIR}/chicago95-uefi.img")
 set(SRC "${CMAKE_CURRENT_SOURCE_DIR}")
 
-set(CFLAGS_32 -m32 -ffreestanding -fno-pie -fno-stack-protector -nostdlib -nostdinc -I${SRC}/include -c -O2 -Wall)
+# -mstackrealign keeps SSE stack slots aligned after the protected/long-mode
+# transitions; otherwise GCC's 32-bit movaps assumptions can #GP in stage2.
+set(CFLAGS_32 -m32 -ffreestanding -fno-pie -fno-stack-protector -nostdlib -nostdinc -I${SRC}/include -c -O2 -Wall -mstackrealign)
 set(CFLAGS_64 -m64 -ffreestanding -fno-pie -fno-stack-protector -nostdlib -nostdinc -I${SRC}/include -I${SRC}/stage3 -c -O2 -Wall)
 set(UEFI_CFLAGS -m64 -mabi=ms -ffreestanding -fno-pie -fno-stack-protector -fno-builtin -fshort-wchar -fno-ident -nostdinc -I${SRC}/include -c -O2 -Wall -Wextra -Wno-unused-parameter)
 
@@ -184,14 +186,14 @@ add_custom_command(
     COMMAND
         ${CMAKE_COMMAND} -E make_directory "${BIN_DIR}"
     COMMAND
-        ${LD} -m elf_i386 -Ttext 0x0600 --oformat binary -e stage2_entry
+        ${LD} -m elf_i386 -T "${SRC}/stage2/linker.ld" --oformat binary -e stage2_entry
         ${STAGE2_OBJS}
         -o "${BIN_DIR}/stage2.bin"
     COMMAND
-        ${LD} -m elf_i386 -Ttext 0x0600 -e stage2_entry
+        ${LD} -m elf_i386 -T "${SRC}/stage2/linker.ld" -e stage2_entry
         ${STAGE2_OBJS}
         -o "${BIN_DIR}/stage2.elf"
-    DEPENDS ${STAGE2_OBJS}
+    DEPENDS ${STAGE2_OBJS} "${SRC}/stage2/linker.ld"
 )
 
 file(GLOB STAGE3_C CONFIGURE_DEPENDS "${SRC}/stage3/*.c")
@@ -207,6 +209,13 @@ foreach(_s ${STAGE3_C})
     )
     list(APPEND STAGE3_OBJS "${_obj}")
 endforeach()
+
+# Stage4 calls physical address 0x100000 directly, so stage3_entry must be the
+# first function in the raw binary.  Put main.o first; otherwise an earlier
+# alphabetically-linked object lands at 0x100000 and simply returns.
+list(REMOVE_ITEM STAGE3_OBJS "${OBJ_DIR}/stage3/main.c.o")
+list(PREPEND STAGE3_OBJS "${OBJ_DIR}/stage3/main.c.o")
+
 add_custom_command(
     OUTPUT "${BIN_DIR}/stage3.bin"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${BIN_DIR}"
@@ -280,7 +289,10 @@ add_custom_command(
 set(IMG_DEPS "${BIN_DIR}/stage1.bin" "${BIN_DIR}/stage2.bin" "${BIN_DIR}/stage3.bin" ${EXTRA_BINS} "${MODULE_DIR_BIN}" ${MODULE_PAYLOADS})
 set(KERNEL_BIN "${SRC}/kernel/build/kernel.bin")
 set(KERNEL_ELF "${SRC}/kernel/build/kernel.elf")
-set(KERNEL_ARG "-DKERNEL_BIN=${KERNEL_BIN}")
+set(KERNEL_ARG "-DKERNEL_ELF=${KERNEL_ELF}")
+# The BIOS image assembles from KERNEL_ELF even when CMake is configured with
+# BUILD_KERNEL=OFF (the usual out-of-tree flow builds the kernel via make).
+list(APPEND IMG_DEPS "${KERNEL_ELF}")
 if(BUILD_KERNEL)
     add_custom_command(
         OUTPUT "${KERNEL_BIN}" "${KERNEL_ELF}"
@@ -289,6 +301,32 @@ if(BUILD_KERNEL)
     )
     list(APPEND IMG_DEPS "${KERNEL_BIN}")
 endif()
+
+# The UEFI application embeds the kernel and modules as binary objects.  This
+# avoids relying on UEFI Simple File System protocol discovery at runtime.
+set(UEFI_EMBED_OBJS)
+add_custom_command(
+    OUTPUT "${UEFI_DIR}/kernel_elf.o"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${UEFI_DIR}"
+    COMMAND ${LD} -r -b binary -m i386pep -o "${UEFI_DIR}/kernel_elf.o" "kernel.elf"
+    DEPENDS "${KERNEL_ELF}"
+    WORKING_DIRECTORY "${SRC}/kernel/build"
+    COMMENT "Embedding KERNEL.ELF into BOOTX64.EFI"
+)
+list(APPEND UEFI_EMBED_OBJS "${UEFI_DIR}/kernel_elf.o")
+foreach(_i RANGE ${_module_last})
+    set(_module_bin "${MODULE_GEN_DIR}/module_${_i}.bin")
+    set(_module_obj "${UEFI_DIR}/module_${_i}.o")
+    add_custom_command(
+        OUTPUT "${_module_obj}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${UEFI_DIR}"
+        COMMAND ${LD} -r -b binary -m i386pep -o "${_module_obj}" "module_${_i}.bin"
+        DEPENDS "${_module_bin}"
+        WORKING_DIRECTORY "${MODULE_GEN_DIR}"
+        COMMENT "Embedding ${_module_bin} into BOOTX64.EFI"
+    )
+    list(APPEND UEFI_EMBED_OBJS "${_module_obj}")
+endforeach()
 
 add_custom_command(
     OUTPUT "${IMG_OUT}"
@@ -310,8 +348,10 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E make_directory "${UEFI_DIR}"
     COMMAND ${GCC} ${UEFI_CFLAGS} "${SRC}/uefi/bootx64.c" -o "${UEFI_DIR}/bootx64.o"
     COMMAND ${LD} -m i386pep --subsystem=10 -e efi_main --image-base=0x10000000
-            "${UEFI_DIR}/bootx64.o" -o "${UEFI_EFI}"
-    DEPENDS "${SRC}/uefi/bootx64.c" "${SRC}/include/boot/bootinfo.h" "${SRC}/include/stdint.h"
+            "${UEFI_DIR}/bootx64.o" ${UEFI_EMBED_OBJS} -o "${UEFI_EFI}"
+    DEPENDS "${SRC}/uefi/bootx64.c" "${SRC}/uefi/embedded_modules.h"
+            "${SRC}/include/boot/bootinfo.h" "${SRC}/include/stdint.h"
+            ${UEFI_EMBED_OBJS}
     COMMENT "Building BOOTX64.EFI"
 )
 
