@@ -6,3 +6,8 @@ cmake_install.cmake
 *.o
 main.i
 main.s
+
+# makepkg build/test output
+src/
+pkg/
+*.pkg.tar.*

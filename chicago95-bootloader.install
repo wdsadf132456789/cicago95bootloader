@@ -1,0 +1,25 @@
+post_install() {
+    cat <<'EOF'
+
+Chicago-95 / BrainFS Bootloader installed (BETA).
+
+  Images:     /usr/share/chicago95/images/
+  Kernel:     /usr/share/chicago95/kernel/
+  Sources:    /usr/share/chicago95/src/
+  Releases:   /usr/share/chicago95/releases/
+  Docs:       /usr/share/doc/chicago95-bootloader/
+  Tools:      /usr/lib/chicago95/ and /usr/bin/chicago95-release-archives
+
+Boot test (QEMU, install qemu with pacman -S qemu):
+  qemu-system-x86_64 -m 512 -drive format=raw,file=/usr/share/chicago95/images/chicago95-uefi.img \
+      -bios /usr/share/ovmf/x64/OVMF.fd
+
+WARNING: beta firmware. Write the raw BIOS image to real hardware only if
+you understand the risk of brushing a device. See README.BETA.md.
+
+EOF
+}
+
+post_upgrade() {
+    post_install
+}

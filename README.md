@@ -359,6 +359,61 @@ chicago95/
   config/boot.cfg              # Boot configuration
 ```
 
+## Arch Linux packaging (PKGBUILD)
+
+`PKGBUILD` builds the complete project from the tagged release on GitHub and
+installs everything under `/usr/share/chicago95`:
+
+| Path | Contents |
+|------|----------|
+| `images/` | `chicago95.bin` (1 GB BIOS), `chicago95-uefi.img` (64 MB), `BOOTX64.EFI` |
+| `kernel/` | `kernel.elf`, `kernel.bin` |
+| `firmware/stages/`, `firmware/modules/` | all 100 stage binaries and boot modules |
+| `src/` | full source tree without build output or VCS metadata |
+| `releases/` | multi-format archives and their checksum manifests |
+| `docs/` | README, BETA README, changelog, debug report |
+| `/usr/lib/chicago95/` | `release.sh`, `release_manifest`, `release_archives` |
+| `/usr/bin/chicago95-release-archives` | wrapper for regenerating release archives |
+
+Build it with:
+
+```bash
+makepkg -s
+```
+
+The package is compressed with zstd (`.pkg.tar.zst`). Every source is verified
+with `cksum`, `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`, `b2sum`
+(BLAKE2b-512) and `b3sum` (BLAKE3, verified explicitly in `check()` because
+makepkg does not support that array yet).
+
+### Release archive formats
+
+`release.sh` stages a portable tree (sources, docs, sources, kernel, modules,
+stage binaries, UEFI image) and `release_archives.rs` emits it as:
+
+- `tar.zst` (level 12) and `tar.fast.zst` (level 1)
+- `tar.xz` (level 9) and `tar.fast.xz` (level 0)
+- `tar.gz` (gzip -9), `tar.bz2` (bzip2 -9), `tar.lz4` (lz4 -9)
+- `cpio.zst` (newc cpio piped through zstd)
+- `7z` with LZMA2 at `-mx=9`
+- standalone `zstd`/`xz` compressed BIOS images
+
+Each set is accompanied by `SHA256SUMS`, `B2SUMS`, `B3SUMS` and a
+`MANIFEST.tsv` produced by the small C helper (`release_manifest.c`) with
+size, CRC-32 and FNV-1a 64 values for quick corruption checks. Verify with:
+
+```bash
+sha256sum -c SHA256SUMS
+release_manifest --verify MANIFEST.tsv
+```
+
+To regenerate the archives from an installed package, provide the same four
+arguments the PKGBUILD uses:
+
+```bash
+chicago95-release-archives SRC_DIR BUILD_DIR OUT_DIR VERSION
+```
+
 ## License
 
 MIT License. See [LICENSE](LICENSE).
