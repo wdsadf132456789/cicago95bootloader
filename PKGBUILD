@@ -5,7 +5,7 @@
 
 pkgname=chicago95-bootloader
 pkgver=0.1.5.2
-pkgrel=2
+pkgrel=3
 pkgdesc='Chicago-95 / BrainFS bare-metal x86_64 bootloader, kernel, security suite and shell (BETA)'
 arch=('x86_64')
 url='https://github.com/wdsadf132456789/cicago95bootloader'
@@ -48,54 +48,64 @@ source=(
     'release_manifest.c'
     'release_archives.rs'
     'chicago95-bootloader.install'
+    'ARCHIVES.md'
 )
 
 cksums=('1586155101'
-        '1006966482'
+        '389017038'
         '1469126791'
         '2634762399'
-        '2679259993')
+        '2679259993'
+        '1237692164')
 md5sums=('df8dddd71b460a537a52e9fb7b501016'
-         '1a64121e3e89e69afaf594925bd29973'
+         '796e15fd7e6563767b04cf27f18fd303'
          '62de608ae17b5f48404faf024d315166'
          '710f5c392d0a0ae92c979509121f75df'
-         'd861e15ff97db75386b2249afa57c83e')
+         'd861e15ff97db75386b2249afa57c83e'
+         'be490060e2fc90377dd053aa2300f69d')
 sha1sums=('a4b552d203678933c2ab7402f350835f3651faed'
-          'ae0d56f35126d1e4e48ec754c180d093fdb9e851'
+          '4df927080ac35e023a17bb3c03a1ebf03e2adde1'
           'c8441f9e9111aaeca1220ff5646cbe3560381670'
           '475b942a18a87141b8f3c9aca0cb412649117704'
-          '65ca422e5ed157296ac5feaef8ad909dd6948e1c')
+          '65ca422e5ed157296ac5feaef8ad909dd6948e1c'
+          '21721683df54b1a547facbdfd35a983ed55ef535')
 sha224sums=('16a906fee80d2f928008b4e0c612e619b1a2e4faff2a1a0ffd16eeff'
-            '9607d84c306803ba3ec963bfe91be2b24709171b838bb2bf3fa288ad'
+            'a83bd983166d517fa673bec09ec90df9b2fd41e177c68b8fd00cdfa0'
             '87e9a0b59e133e3d2978143506bef965c2db2a60a65bc7d078145e32'
             '5a86143702462c2d547cab7fe631ab2dae4dcc67c5f3db85b06517c7'
-            'e7eff1e5cc154dc6c4be799d7f1fb52cca3b0eb4433c203bbce4bc31')
+            'e7eff1e5cc154dc6c4be799d7f1fb52cca3b0eb4433c203bbce4bc31'
+            '36f8564c8a5bae5b443a537753fa160aa8451d710fe2715df3510e0f')
 sha256sums=('b64598979e289d9ee1b08b6b4f71fd61f4cf038a3fa0f966e97fbbbdabaeed75'
-            '7e1ec1807da2a4d0ca2bca44170f41934d3f11b3fd9b5365fd7d9968c555e73f'
+            '35728ae473ad29e26285bd18006c1e184507abaebd6000f04154cc52b4716a4f'
             '7561e839a86a6ca1e10a06d6af78d56424fe870bdc1e066e5c5f78e3f50ed345'
             'efeab5037b4a3bbcb4108e6b4f9765334a825e997f1a21344b265b7ac3cc5aba'
-            'fcfe26239459e9022ab3c5fe509d6dfcdc551b27031cb947eb964d56f5f52a21')
+            'fcfe26239459e9022ab3c5fe509d6dfcdc551b27031cb947eb964d56f5f52a21'
+            '69e64de7fbb32d9aadd11d891aab71d284403c559ad018bd92bc9058dd48f061')
 sha384sums=('068c0c0cc5315f138318e562e285fc6435fb023aec6400f3ad1eb22a4a66e21d0159697cd74941103559a7b1dbbbb12e'
-            '24ab37a6bae8f89c759666446563f3b07450a7b71a0d77de06b65a670c0aae478181e5f9bc4843dd28574c7a7c4ee230'
+            '668e3e4b84e25e21bcdccc119a1580bddb97b202add2657b842210a8fdb700340b5d649f9c86887f413127e2aa7ee4b8'
             '934d1c3e5f57b4488d93146af24cc81e39384b5d200ed96d249b67999b818490b58da45c4dfe67a3c4e6ca860909ff49'
             '12f43366255cf8aaca0b70f58cb1095e0041fed0c2dd540eb42ed35d15ac2aa57b925870e6bd7fcfb16e4f3c1afef341'
-            '8f082f559827ad42beecfa9e437413dad5fb27db942cba213c4ae08ae9136d0b42d5bb624d58a8388cc6f1b2d717dfbc')
+            '8f082f559827ad42beecfa9e437413dad5fb27db942cba213c4ae08ae9136d0b42d5bb624d58a8388cc6f1b2d717dfbc'
+            '2b315e8fb6172c551c4077783c0d2dfc405adb26ec708a6fb85eca05e89758079283a30f79ca4fbd22eb9e6fda840e6d')
 sha512sums=('b3fc962cc952bf3a2ea88a1545eb8b259912c3191f8462115fa62ec8c24bfc5aa69b54428da428dfa61c38a1f7012bf414ae9a7ca12f216e97b3c79eb752cc44'
-            'a3cfffebaa2d6a9655d87c92c9d057c2bda19630d0f6080612f474a5c7060b9cecdcac0b851e1d0540fc2b5975f54f77cc42f03ff56b180c50e5df663e26ecf9'
+            '1e86be1124f90ea32af0ae1b34c2a7aa32b9db4aa367a7cf0e3512822cd4c750c9fb19a4a66fa56c6b21d1158497f486602ecc5617bd2cc54087a4939d1afe8c'
             'e769cc81eb51ea2a76496bc4aacbf7a10f0fccc04f9bc87126db83f77b4d00b8a1c46f197fd36890294d781919d8077b75919d31ebbd4ba817d7e783f5fa16f7'
             '1c6fb552c3d4fe19aad1eda48ad0e9d8e59211469ec68e48bff5873a4faf7c5a6cc6bf677bdd4a96677666faee09d0554d5fecb9d57a2712db9c20f065c3aa70'
-            'e2370fa550009d24e355bf434efa66d41583881bcd0890c5f226b2c01587762405780b7b4fa4cf45a7422beb6e358036696cb0c0ecc02011c7f9c80c7ca8f950')
+            'e2370fa550009d24e355bf434efa66d41583881bcd0890c5f226b2c01587762405780b7b4fa4cf45a7422beb6e358036696cb0c0ecc02011c7f9c80c7ca8f950'
+            'bbb791dd18931c8b204829b3f75a8e7b1f0bd6c7afffa21628353fea2ca3fb7abde88be58115130a021fb412d7d9f9bc775f0a68a44a5258893fe533ff13ba3b')
 b2sums=('aa85dcb52df80aeed19b5dcd5f3bf417f237afeb9593bc0cef8b6efc84cb2b8927c5b00041b87db8815630fb20ef507d767c0c4234ab5ae57aa14a978eca25d0'
-        '746b2ce2e85671c35877de946b4bb1667bd03c735e26c7e50ffd23372bfd4123a8293866e356051d45795b18cd78f5d92900559feb2bddda7f0d8225d61b0e54'
+        '508bd181ccb0c319274c3420c94afe9c9c63a194623f69a7f7b29fd4e4527b92ff71958b745c4c2d86c9dc4f349346f3c99d08eab5b564d369e50c7ac82baeb9'
         '65061ad399169bf8b53c7ae00225a2160831b46fa792bf97e08c990f461e4326aa3365d7c1924b1337edf18d0702c4543dbf4520b7ce0f254e4f729324d390b7'
         '4e2d245cc0134c068f473f9870d32ae288b29ca7840a5bb7b0cdfffeacd23544fd0b046a629146ab06d69b5fe199eafe44a0e3e87bd48da6f20d2b095780203f'
-        'e196a0189e3859346ff20d099e2ca0d6d358e8bbc424027e8f6e33ea4e469e3ea6249a1eea3d29ee90bc412b038f339c9b43ff7e9f7bafffcaa78fe0f96b2779')
+        'e196a0189e3859346ff20d099e2ca0d6d358e8bbc424027e8f6e33ea4e469e3ea6249a1eea3d29ee90bc412b038f339c9b43ff7e9f7bafffcaa78fe0f96b2779'
+        '22228e3a053cb654193303638281d671aa9ac8734fb22c12c02547bc2419cba84e82f74301da2fd8921ae224462054ab014e46086648e21d2407cdb2602f65b0')
 b3sums=(
         'cd0e5d8de2d0357dda7b1995abd8a991f40747d303116d28c75c04365aea4308'
-        '37f9f1c49005dfeb0ba89556d059d0bd4db9ae89eec5f333001f0dfe2eb2ec4c'
+        'f270fb951adb8e77b2e465a4e393391beb99dd40e8159db0deb9a909c68f825a'
         '43d4776a314eb616f9129befc93ce8754b30989946875659e7a1b5b1cd479e89'
         '26350f92c1fd8e703dc33f6354390a7b5ca9d28467c44f7bdbb0edcd653de52c'
-        'ba8ca2ede795b983a5360e350aff4cde00e91217f4a2ffcb60679643cc096c3e')
+        'ba8ca2ede795b983a5360e350aff4cde00e91217f4a2ffcb60679643cc096c3e'
+        'a5b72eed72445e55991f4eecfb04accf2308a3093b9ce3225934f2cc6c3adc7e')
 
 prepare() {
     # Helper files live beside the PKGBUILD; put them in the extracted tree so
@@ -104,6 +114,7 @@ prepare() {
     install -m644 "$srcdir/release_manifest.c" "$srcdir/$_srcname/tools/release_manifest.c"
     install -m644 "$srcdir/release_archives.rs" "$srcdir/$_srcname/tools/release_archives.rs"
     install -m755 "$srcdir/release.sh" "$srcdir/$_srcname/release.sh"
+    install -m644 "$srcdir/ARCHIVES.md" "$srcdir/$_srcname/ARCHIVES.md"
 
     # Rebuilding the kernel is deterministic; make sure no stale objects remain.
     make -C "$srcdir/$_srcname/kernel" clean
@@ -207,6 +218,7 @@ package() {
     # Documentation and license.
     install -m644 "$_srcname/README.md" "$_srcname/README.BETA.md" \
                   "$_srcname/CHANGELOG.md" "$_srcname/DEBUG_REPORT.md" \
+                  "$_srcname/ARCHIVES.md" \
                   "$pkgdir/usr/share/doc/$pkgname/"
     install -m644 "$_srcname/LICENSE" \
                   "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

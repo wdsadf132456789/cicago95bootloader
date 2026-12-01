@@ -5,6 +5,42 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.1.5.3-5] - 2026-12-01
+
+### Added
+- Arch Linux `PKGBUILD`, generated `.SRCINFO`, and a `.install` script that
+  installs the complete source/artifact bundle under `/usr/share/chicago95`.
+- `release_manifest.c`: a small C helper that writes and verifies a TSV
+  manifest with file size, CRC-32 and FNV-1a 64 values.
+- `release_archives.rs`: a std-only Rust orchestrator that builds every release
+  archive format and writes `SHA256SUMS`, `B2SUMS`, `B3SUMS` and `MANIFEST.tsv`.
+- `ARCHIVES.md`: canonical archive-format catalog, keyed to the `v0.1.5.2`
+  release assets, with a checklist for adding another codec.
+- Source verification with `cksum`, `md5`, `sha1`, `sha224`, `sha256`,
+  `sha384`, `sha512`, `b2sum` and explicit BLAKE3 checking via `b3sum` in
+  `check()` (makepkg has no native `b3sums` array yet).
+- Multi-format release archives: tar variants (zstd 1/12/19-ultra, xz 0/9,
+  lzma, lzma2, gzip, bzip2, bzip3, brotli 9/11, lzip, lzop, lz4 hc/fast,
+  LZW, Snappy, raw DEFLATE, lrzip), cpio variants (gz, bz2, xz, zst, lz4,
+  br, lz), 7z method variants (LZMA2, LZMA, PPMd, Deflate, BZip2), zip, rar,
+  zpaq, and standalone compressed BIOS images.
+- `/usr/bin/chicago95-release-archives` wrapper for regenerating archives from
+  an installed package.
+
+### Changed
+- `release.sh` now stages a portable tree and delegates codec selection to the
+  Rust helper; missing optional AUR codecs are skipped with a warning.
+- Package compression is explicitly `zstd -15 -T0` via `PKGEXT`.
+- README documents the package layout, the archive catalog, and AUR codec
+  requirements (`paru -S rar zpaq snzip`).
+
+### Fixed
+- PPMd 7z creation no longer passes an unsupported `-mem` switch.
+- Local helper sources are copied into the extracted source tree so the staged
+  archives contain the exact tools used to build them.
+- Documentation and license files are installed into explicit directories,
+  avoiding `install: target ... No such file or directory` during `package()`.
+
 ## [0.1.5.2] - 2026-11-29
 
 ### Added

@@ -101,6 +101,8 @@ Whole-directory archives: .zip, .rar, .zpaq
 Standalone BIOS images: zstd, xz, brotli, lz4 variants.
 
 Missing optional compression tools are skipped with a warning.
+The canonical format catalog is ARCHIVES.md; compare it with the v0.1.5.2
+release assets before adding another codec.
 
 Integrity files: SHA256SUMS, B2SUMS (BLAKE2b-512), B3SUMS (BLAKE3),
                  MANIFEST.tsv (size + CRC32 + FNV-1a 64, verify with

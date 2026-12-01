@@ -388,9 +388,11 @@ makepkg does not support that array yet).
 
 ### Release archive formats
 
-`release.sh` stages a portable tree (sources, docs, kernel, modules, stage
-binaries, UEFI image) and `release_archives.rs` emits it in every format seen
-in the v0.1.5.2 release assets:
+The canonical format checklist is [ARCHIVES.md](ARCHIVES.md), which maps every
+archive to the `v0.1.5.2` release assets and lists the steps for adding a new
+codec. `release.sh` stages a portable tree (sources, docs, kernel, modules,
+stage binaries, UEFI image) and `release_archives.rs` emits every format seen
+there:
 
 - **tar:** `zst` (12/19-ultra/1), `xz` (9/0), `lzma`, `lzma2`, `gz`, `bz2`,
   `bz3` (8 MiB blocks), `br` (q11/q9), `lz`, `lzo`, `lz4` (hc/fast), `Z`
