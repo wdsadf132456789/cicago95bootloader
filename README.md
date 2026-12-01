@@ -388,15 +388,21 @@ makepkg does not support that array yet).
 
 ### Release archive formats
 
-`release.sh` stages a portable tree (sources, docs, sources, kernel, modules,
-stage binaries, UEFI image) and `release_archives.rs` emits it as:
+`release.sh` stages a portable tree (sources, docs, kernel, modules, stage
+binaries, UEFI image) and `release_archives.rs` emits it in every format seen
+in the v0.1.5.2 release assets:
 
-- `tar.zst` (level 12) and `tar.fast.zst` (level 1)
-- `tar.xz` (level 9) and `tar.fast.xz` (level 0)
-- `tar.gz` (gzip -9), `tar.bz2` (bzip2 -9), `tar.lz4` (lz4 -9)
-- `cpio.zst` (newc cpio piped through zstd)
-- `7z` with LZMA2 at `-mx=9`
-- standalone `zstd`/`xz` compressed BIOS images
+- **tar:** `zst` (12/19-ultra/1), `xz` (9/0), `lzma`, `lzma2`, `gz`, `bz2`,
+  `bz3` (8 MiB blocks), `br` (q11/q9), `lz`, `lzo`, `lz4` (hc/fast), `Z`
+  (LZW), `sz` (Snappy), raw `deflate`, `lrz` (lrzip)
+- **cpio:** `gz`, `bz2`, `xz`, `zst`, `lz4`, `br`, `lz`
+- **7z:** LZMA2, LZMA (incl. 64 MiB dictionary), PPMd, Deflate, BZip2
+- **directory archives:** `zip`, `rar`, `zpaq`
+- **standalone BIOS image:** `zst`, `xz`, `br`, `lz4`
+
+All official Arch repositories cover these except `rar`, `zpaq` and `snzip`,
+which come from the AUR (`paru -S rar zpaq snzip`). The Rust helper skips any
+codec that is not installed, so a plain `makepkg -s` still succeeds.
 
 Each set is accompanied by `SHA256SUMS`, `B2SUMS`, `B3SUMS` and a
 `MANIFEST.tsv` produced by the small C helper (`release_manifest.c`) with

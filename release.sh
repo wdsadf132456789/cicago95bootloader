@@ -83,9 +83,24 @@ cat > "$OUT_DIR/RELEASE_NOTES.txt" <<EOF
 Chicago-95 / BrainFS bootloader $VERSION - release archives
 ==========================================================
 
-Formats: tar.zst, tar.fast.zst (level 1), tar.xz, tar.fast.xz (level 0),
-         tar.gz, tar.bz2, tar.lz4, cpio.zst, 7z/LZMA2, plus standalone
-         compressed BIOS images (zstd and xz).
+Tar variants:
+  .tar, .tar.gz, .tar.bz2, .tar.bz3 (-bzip3-8m), .tar.br,
+  .tar.xz, .tar.fast.xz, .tar.lzma, .tar.lzma2, .tar.lz, .tar.lzo,
+  .tar.lz4 (-lz4-fast, -lzahc), .tar.zst (-zstd-ultra, fast), .tar.Z
+  (-lzw), .tar.sz (Snappy), .tar.deflate (raw DEFLATE), .tar.lrz
+  (lrzip), plus brotli-q9 variants.
+
+CPIO variants:
+  .cpio.gz, .cpio.bz2, .cpio.xz, .cpio.zst, .cpio.lz4, .cpio.br, .cpio.lz
+
+7z method variants:
+  .7z, -lzma2.7z, -lzma.7z, -lz77-lzma.7z, -ppmd.7z, -deflate.7z,
+  -bzip2.7z
+
+Whole-directory archives: .zip, .rar, .zpaq
+Standalone BIOS images: zstd, xz, brotli, lz4 variants.
+
+Missing optional compression tools are skipped with a warning.
 
 Integrity files: SHA256SUMS, B2SUMS (BLAKE2b-512), B3SUMS (BLAKE3),
                  MANIFEST.tsv (size + CRC32 + FNV-1a 64, verify with

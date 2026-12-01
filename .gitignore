@@ -11,3 +11,4 @@ main.s
 src/
 pkg/
 *.pkg.tar.*
+chicago95-bootloader-*.tar.gz

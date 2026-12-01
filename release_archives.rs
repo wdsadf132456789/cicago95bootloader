@@ -1,25 +1,35 @@
-// release_archives.rs - multi-format release archive builder for Chicago-95.
+// release_archives.rs - comprehensive multi-format release builder for Chicago-95.
 //
-// This is deliberately std-only so it can be compiled with plain `rustc`:
+// std-only, compiled with plain `rustc`:
 //
 //   rustc --edition 2021 -O -o release_archives release_archives.rs
 //
-// It takes an already-staged bundle directory and emits the same payload in
-// every compression format the project ships, plus SHA-256 / BLAKE2b / BLAKE3
-// checksum files and a manifest produced by the companion C tool.
+// All formats seen in the v0.1.5.2 release assets are produced from one staged
+// bundle: tar (many codecs), cpio, 7z method variants, zip, rar, zpaq and
+// standalone compressed BIOS images.  Missing optional tools are skipped with
+// a warning instead of failing the whole release.
 
 use std::env;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+const DEFLATE_SCRIPT: &str = "import sys,zlib\nd=open(sys.argv[1],'rb').read()\nc=zlib.compressobj(9,zlib.DEFLATED,-15)\nsys.stdout.buffer.write(c.compress(d)+c.flush())\n";
+
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("release_archives: {}", msg);
     std::process::exit(1);
 }
 
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
+fn tool_available(name: &str) -> bool {
+    if let Some(paths) = env::var_os("PATH") {
+        for dir in env::split_paths(&paths) {
+            if dir.join(name).is_file() {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn run(program: &str, args: &[&str], cwd: Option<&Path>) {
@@ -63,6 +73,10 @@ fn capture(program: &str, args: &[&str], cwd: Option<&Path>) -> Option<String> {
     }
 }
 
+fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 fn compress(input: &Path, output: &Path, program: &str, args: &[&str]) {
     let file = File::create(output)
         .unwrap_or_else(|e| fail(format!("{}: {}", output.display(), e)));
@@ -71,7 +85,7 @@ fn compress(input: &Path, output: &Path, program: &str, args: &[&str]) {
         "  + {} {} -> {}",
         program,
         args.join(" "),
-        output.file_name().unwrap_or_default().to_string_lossy()
+        file_name(output)
     );
     let mut cmd = Command::new(program);
     cmd.args(args).arg(input_s.as_ref()).stdout(Stdio::from(file));
@@ -81,36 +95,113 @@ fn compress(input: &Path, output: &Path, program: &str, args: &[&str]) {
         Err(e) => fail(format!("{}: {}", program, e)),
     }
     let size = fs::metadata(output).map(|m| m.len()).unwrap_or(0);
-    println!(
-        "    {:>12} bytes  {}",
-        size,
-        output.file_name().unwrap_or_default().to_string_lossy()
-    );
+    println!("    {:>12} bytes  {}", size, file_name(output));
 }
 
-fn emit_archive(
+fn try_emit(
     out_dir: &Path,
     base: &str,
     suffix: &str,
     program: &str,
     args: &[&str],
     input: &Path,
-) -> String {
-    let out_path = out_dir.join(format!("{}{}", base, suffix));
-    compress(input, &out_path, program, args);
-    out_path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    names: &mut Vec<String>,
+) {
+    if !tool_available(program) {
+        eprintln!("  skip {} ({} not installed)", suffix, program);
+        return;
+    }
+    let out = out_dir.join(format!("{}{}", base, suffix));
+    compress(input, &out, program, args);
+    names.push(file_name(&out));
+}
+
+fn try_copy(out_dir: &Path, base: &str, suffix: &str, input: &Path, names: &mut Vec<String>) {
+    let out = out_dir.join(format!("{}{}", base, suffix));
+    fs::copy(input, &out)
+        .unwrap_or_else(|e| fail(format!("{}: {}", out.display(), e)));
+    println!("    {:>12} bytes  {}", fs::metadata(&out).map(|m| m.len()).unwrap_or(0), file_name(&out));
+    names.push(file_name(&out));
+}
+
+fn try_lrzip(out_dir: &Path, base: &str, input: &Path, names: &mut Vec<String>) {
+    if !tool_available("lrzip") {
+        eprintln!("  skip .tar.lrz (lrzip not installed)");
+        return;
+    }
+    let out = out_dir.join(format!("{}.tar.lrz", base));
+    let out_s = out.to_string_lossy().into_owned();
+    let in_s = input.to_string_lossy().into_owned();
+    run("lrzip", &["-q", "-L9", "-o", out_s.as_str(), in_s.as_str()], None);
+    names.push(file_name(&out));
+}
+
+fn try_sevenz(
+    out_dir: &Path,
+    base: &str,
+    suffix: &str,
+    method: &str,
+    extra: &[&str],
+    tar: &Path,
+    names: &mut Vec<String>,
+) {
+    if !tool_available("7z") {
+        eprintln!("  skip {} (7z not installed)", suffix);
+        return;
+    }
+    let out = out_dir.join(format!("{}{}", base, suffix));
+    let out_s = out.to_string_lossy().into_owned();
+    let tar_s = tar.to_string_lossy().into_owned();
+    let mut args: Vec<String> = vec![
+        "a".into(),
+        "-t7z".into(),
+        "-mx=9".into(),
+        format!("-m0={}", method),
+        "-y".into(),
+        out_s,
+        tar_s,
+    ];
+    for item in extra {
+        args.push((*item).to_string());
+    }
+    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    run("7z", &refs, None);
+    names.push(file_name(&out));
+}
+
+fn try_dir_archive(
+    out_dir: &Path,
+    base: &str,
+    suffix: &str,
+    program: &str,
+    template: &[&str],
+    bundle: &Path,
+    names: &mut Vec<String>,
+) {
+    if !tool_available(program) {
+        eprintln!("  skip {} ({} not installed)", suffix, program);
+        return;
+    }
+    let out = out_dir.join(format!("{}{}", base, suffix));
+    let out_s = out.to_string_lossy().into_owned();
+    let bundle_s = file_name(bundle);
+    let args: Vec<String> = template
+        .iter()
+        .map(|a| a.replace("{OUT}", &out_s).replace("{BUNDLE}", &bundle_s))
+        .collect();
+    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    run(program, &refs, bundle.parent());
+    names.push(file_name(&out));
 }
 
 fn write_checksums(out_dir: &Path, names: &[String], program: &str, dest: &str) {
     let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-    let text = match capture(program, &refs, Some(out_dir)) {
-        Some(text) => text,
-        None => return,
-    };
-    let path = out_dir.join(dest);
-    fs::write(&path, text)
-        .unwrap_or_else(|e| fail(format!("{}: {}", path.display(), e)));
-    println!("  wrote {}", dest);
+    if let Some(text) = capture(program, &refs, Some(out_dir)) {
+        let path = out_dir.join(dest);
+        fs::write(&path, text)
+            .unwrap_or_else(|e| fail(format!("{}: {}", path.display(), e)));
+        println!("  wrote {}", dest);
+    }
 }
 
 fn usage() {
@@ -197,33 +288,70 @@ fn main() {
     run("tar", &["-cf", tar_s.as_str(), "-C", bundle_s.as_str(), "."], None);
     let cpio_cmd = format!(
         "cd {} && find . -print0 | cpio --null -o -H newc > {}",
-        shell_quote(&opts.bundle.to_string_lossy()),
+        shell_quote(&bundle_s),
         shell_quote(&cpio.to_string_lossy())
     );
     run("sh", &["-c", &cpio_cmd], None);
 
     let mut names: Vec<String> = Vec::new();
+    let base = opts.name.as_str();
 
-    println!("==> Compressing bundle into release formats");
-    names.push(emit_archive(&opts.out, &opts.name, ".tar.zst", "zstd", &["-q", "-T0", "-12", "-c"], &tar));
-    names.push(emit_archive(&opts.out, &opts.name, ".tar.fast.zst", "zstd", &["-q", "-T0", "-1", "-c"], &tar));
-    names.push(emit_archive(&opts.out, &opts.name, ".tar.xz", "xz", &["-T0", "-9", "-c"], &tar));
-    names.push(emit_archive(&opts.out, &opts.name, ".tar.fast.xz", "xz", &["-T0", "-0", "-c"], &tar));
-    names.push(emit_archive(&opts.out, &opts.name, ".tar.gz", "gzip", &["-9", "-n", "-c"], &tar));
-    names.push(emit_archive(&opts.out, &opts.name, ".tar.bz2", "bzip2", &["-9", "-c"], &tar));
-    names.push(emit_archive(&opts.out, &opts.name, ".tar.lz4", "lz4", &["-9", "-c"], &tar));
-    names.push(emit_archive(&opts.out, &opts.name, ".cpio.zst", "zstd", &["-q", "-T0", "-12", "-c"], &cpio));
+    println!("==> Tar variants");
+    try_copy(&opts.out, base, ".tar", &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.gz", "gzip", &["-9", "-n", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.bz2", "bzip2", &["-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.bz3", "bzip3", &["-b", "8", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-bzip3-8m.tar.bz3", "bzip3", &["-b", "8", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.br", "brotli", &["-q", "11", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-brotli-q9.tar.br", "brotli", &["-q", "9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.xz", "xz", &["-T0", "-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.fast.xz", "xz", &["-T0", "-0", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.lzma", "xz", &["--format=lzma", "-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.lzma2", "xz", &["-T0", "-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.lz", "lzip", &["-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.lzo", "lzop", &["-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.lz4", "lz4", &["-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-lz4-fast.tar.lz4", "lz4", &["-1", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-lzahc.tar.lz4", "lz4", &["-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.zst", "zstd", &["-q", "-T0", "-12", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-zstd-ultra.tar.zst", "zstd", &["-q", "-T0", "-19", "--ultra", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.fast.zst", "zstd", &["-q", "-T0", "-1", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.Z", "compress", &["-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-lzw.tar.Z", "compress", &["-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.sz", "snzip", &["-c"], &tar, &mut names);
+    try_emit(&opts.out, base, ".tar.deflate", "python3", &["-c", DEFLATE_SCRIPT], &tar, &mut names);
+    try_lrzip(&opts.out, base, &tar, &mut names);
 
-    let sevenz = opts.out.join(format!("{}.7z", opts.name));
-    let sevenz_s = sevenz.to_string_lossy().into_owned();
-    run("7z", &["a", "-t7z", "-mx=9", "-m0=LZMA2", "-y", sevenz_s.as_str(), tar_s.as_str()], None);
-    names.push(sevenz.file_name().unwrap_or_default().to_string_lossy().into_owned());
+    println!("==> CPIO variants");
+    try_emit(&opts.out, base, ".cpio.gz", "gzip", &["-9", "-n", "-c"], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.bz2", "bzip2", &["-9", "-c"], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.xz", "xz", &["-T0", "-9", "-c"], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.zst", "zstd", &["-q", "-T0", "-12", "-c"], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.lz4", "lz4", &["-9", "-c"], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.br", "brotli", &["-q", "11", "-c"], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.lz", "lzip", &["-9", "-c"], &cpio, &mut names);
+
+    println!("==> 7z method variants");
+    try_sevenz(&opts.out, base, ".7z", "LZMA2", &[], &tar, &mut names);
+    try_sevenz(&opts.out, base, "-lzma2.7z", "LZMA2", &[], &tar, &mut names);
+    try_sevenz(&opts.out, base, "-lzma.7z", "LZMA", &[], &tar, &mut names);
+    try_sevenz(&opts.out, base, "-lz77-lzma.7z", "LZMA", &["-md=64m"], &tar, &mut names);
+    try_sevenz(&opts.out, base, "-ppmd.7z", "PPMd", &[], &tar, &mut names);
+    try_sevenz(&opts.out, base, "-deflate.7z", "Deflate", &[], &tar, &mut names);
+    try_sevenz(&opts.out, base, "-bzip2.7z", "BZip2", &[], &tar, &mut names);
+
+    println!("==> Whole-directory archives");
+    try_dir_archive(&opts.out, base, ".zip", "zip", &["-9", "-r", "{OUT}", "{BUNDLE}"], &opts.bundle, &mut names);
+    try_dir_archive(&opts.out, base, ".rar", "rar", &["a", "-r", "-m5", "-ep1", "{OUT}", "{BUNDLE}"], &opts.bundle, &mut names);
+    try_dir_archive(&opts.out, base, ".zpaq", "zpaq", &["a", "{OUT}", "{BUNDLE}", "-m5"], &opts.bundle, &mut names);
 
     if let Some(ref image) = opts.bios_image {
         if image.is_file() {
-            println!("==> Compressing standalone 1 GB BIOS image");
-            names.push(emit_archive(&opts.out, &opts.name, "-bios.bin.zst", "zstd", &["-q", "-T0", "-3", "-c"], image));
-            names.push(emit_archive(&opts.out, &opts.name, "-bios.bin.xz", "xz", &["-T0", "-1", "-c"], image));
+            println!("==> Standalone 1 GB BIOS image");
+            try_emit(&opts.out, base, "-bios.bin.zst", "zstd", &["-q", "-T0", "-3", "-c"], image, &mut names);
+            try_emit(&opts.out, base, "-bios.bin.xz", "xz", &["-T0", "-1", "-c"], image, &mut names);
+            try_emit(&opts.out, base, "-bios.bin.br", "brotli", &["-q", "5", "-c"], image, &mut names);
+            try_emit(&opts.out, base, "-bios.bin.lz4", "lz4", &["-1", "-c"], image, &mut names);
         } else {
             eprintln!("release_archives: warning: BIOS image not found: {}", image.display());
         }
@@ -236,11 +364,9 @@ fn main() {
 
     if let Some(ref tool) = opts.manifest_tool {
         if tool.is_file() {
-            let args: Vec<String> = names.clone();
             let tool_s = tool.to_string_lossy().into_owned();
-            let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-            let text = capture(&tool_s, &refs, Some(&opts.out));
-            if let Some(text) = text {
+            let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+            if let Some(text) = capture(&tool_s, &refs, Some(&opts.out)) {
                 let path = opts.out.join("MANIFEST.tsv");
                 fs::write(&path, text)
                     .unwrap_or_else(|e| fail(format!("{}: {}", path.display(), e)));
@@ -251,4 +377,8 @@ fn main() {
 
     let _ = fs::remove_dir_all(&tmp);
     println!("==> Done: {} archive(s) in {}", names.len(), opts.out.display());
+}
+
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
