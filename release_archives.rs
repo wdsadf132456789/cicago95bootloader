@@ -124,15 +124,166 @@ fn try_copy(out_dir: &Path, base: &str, suffix: &str, input: &Path, names: &mut 
     names.push(file_name(&out));
 }
 
-fn try_lrzip(out_dir: &Path, base: &str, input: &Path, names: &mut Vec<String>) {
+fn try_lrzip(
+    out_dir: &Path,
+    base: &str,
+    suffix: &str,
+    backend: Option<&str>,
+    input: &Path,
+    names: &mut Vec<String>,
+) {
     if !tool_available("lrzip") {
-        eprintln!("  skip .tar.lrz (lrzip not installed)");
+        eprintln!("  skip {} (lrzip not installed)", suffix);
         return;
     }
-    let out = out_dir.join(format!("{}.tar.lrz", base));
+    let out = out_dir.join(format!("{}{}", base, suffix));
     let out_s = out.to_string_lossy().into_owned();
     let in_s = input.to_string_lossy().into_owned();
-    run("lrzip", &["-q", "-L9", "-o", out_s.as_str(), in_s.as_str()], None);
+    let mut args: Vec<&str> = vec!["-q", "-L9"];
+    if let Some(flag) = backend {
+        args.push(flag);
+    }
+    args.extend_from_slice(&["-o", out_s.as_str(), in_s.as_str()]);
+    run("lrzip", &args, None);
+    names.push(file_name(&out));
+}
+
+fn try_lzfse(
+    out_dir: &Path,
+    base: &str,
+    suffix: &str,
+    input: &Path,
+    names: &mut Vec<String>,
+) {
+    if !tool_available("lzfse") {
+        eprintln!("  skip {} (lzfse not installed)", suffix);
+        return;
+    }
+    let out = out_dir.join(format!("{}{}", base, suffix));
+    let in_s = input.to_string_lossy().into_owned();
+    let out_s = out.to_string_lossy().into_owned();
+    run(
+        "lzfse",
+        &["-encode", "-i", in_s.as_str(), "-o", out_s.as_str()],
+        None,
+    );
+    let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+    println!("    {:>12} bytes  {}", size, file_name(&out));
+    names.push(file_name(&out));
+}
+
+fn try_lizard(
+    out_dir: &Path,
+    base: &str,
+    suffix: &str,
+    input: &Path,
+    names: &mut Vec<String>,
+) {
+    if !tool_available("lizard") {
+        eprintln!("  skip {} (lizard not installed)", suffix);
+        return;
+    }
+    let out = out_dir.join(format!("{}{}", base, suffix));
+    let in_s = input.to_string_lossy().into_owned();
+    let out_s = out.to_string_lossy().into_owned();
+    run("lizard", &["-z", "-49", "-f", in_s.as_str(), out_s.as_str()], None);
+    let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+    println!("    {:>12} bytes  {}", size, file_name(&out));
+    names.push(file_name(&out));
+}
+
+fn try_rzip(
+    out_dir: &Path,
+    base: &str,
+    suffix: &str,
+    input: &Path,
+    names: &mut Vec<String>,
+) {
+    if !tool_available("rzip") {
+        eprintln!("  skip {} (rzip not installed)", suffix);
+        return;
+    }
+    let out = out_dir.join(format!("{}{}", base, suffix));
+    let in_s = input.to_string_lossy().into_owned();
+    let out_s = out.to_string_lossy().into_owned();
+    run("rzip", &["-9", "-k", "-f", "-o", out_s.as_str(), in_s.as_str()], None);
+    let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+    println!("    {:>12} bytes  {}", size, file_name(&out));
+    names.push(file_name(&out));
+}
+
+fn try_zip_method(
+    out_dir: &Path,
+    base: &str,
+    suffix: &str,
+    method: &str,
+    tar: &Path,
+    names: &mut Vec<String>,
+) {
+    if !tool_available("7z") {
+        eprintln!("  skip {} (7z not installed)", suffix);
+        return;
+    }
+    let out = out_dir.join(format!("{}{}", base, suffix));
+    let out_s = out.to_string_lossy().into_owned();
+    let tar_s = tar.to_string_lossy().into_owned();
+    let method_flag = format!("-mm={}", method);
+    let args = [
+        "a",
+        "-tzip",
+        "-mx=9",
+        method_flag.as_str(),
+        "-y",
+        out_s.as_str(),
+        tar_s.as_str(),
+    ];
+    run("7z", &args, None);
+    names.push(file_name(&out));
+}
+
+fn try_rar(
+    out_dir: &Path,
+    base: &str,
+    suffix: &str,
+    level: &str,
+    bundle: &Path,
+    names: &mut Vec<String>,
+) {
+    if !tool_available("rar") {
+        eprintln!("  skip {} (rar not installed)", suffix);
+        return;
+    }
+    let out = out_dir.join(format!("{}{}", base, suffix));
+    let out_s = out.to_string_lossy().into_owned();
+    let bundle_s = file_name(bundle);
+    run(
+        "rar",
+        &["a", "-r", level, "-ep1", out_s.as_str(), bundle_s.as_str()],
+        bundle.parent(),
+    );
+    names.push(file_name(&out));
+}
+
+fn try_zpaq(
+    out_dir: &Path,
+    base: &str,
+    suffix: &str,
+    level: &str,
+    bundle: &Path,
+    names: &mut Vec<String>,
+) {
+    if !tool_available("zpaq") {
+        eprintln!("  skip {} (zpaq not installed)", suffix);
+        return;
+    }
+    let out = out_dir.join(format!("{}{}", base, suffix));
+    let out_s = out.to_string_lossy().into_owned();
+    let bundle_s = file_name(bundle);
+    run(
+        "zpaq",
+        &["a", out_s.as_str(), bundle_s.as_str(), level],
+        bundle.parent(),
+    );
     names.push(file_name(&out));
 }
 
@@ -299,51 +450,88 @@ fn main() {
     println!("==> Tar variants");
     try_copy(&opts.out, base, ".tar", &tar, &mut names);
     try_emit(&opts.out, base, ".tar.gz", "gzip", &["-9", "-n", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-gzip-1.tar.gz", "gzip", &["-1", "-n", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.bz2", "bzip2", &["-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-bzip2-1.tar.bz2", "bzip2", &["-1", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.bz3", "bzip3", &["-b", "8", "-c"], &tar, &mut names);
-    try_emit(&opts.out, base, "-bzip3-8m.tar.bz3", "bzip3", &["-b", "8", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.br", "brotli", &["-q", "11", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, "-brotli-q9.tar.br", "brotli", &["-q", "9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-brotli-q5.tar.br", "brotli", &["-q", "5", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-brotli-q0.tar.br", "brotli", &["-q", "0", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.xz", "xz", &["-T0", "-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-xz-9e.tar.xz", "xz", &["-T0", "-9e", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.fast.xz", "xz", &["-T0", "-0", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.lzma", "xz", &["--format=lzma", "-9", "-c"], &tar, &mut names);
-    try_emit(&opts.out, base, ".tar.lzma2", "xz", &["-T0", "-9", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.lz", "lzip", &["-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-lzip-1.tar.lz", "lzip", &["-1", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.lzo", "lzop", &["-9", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.lz4", "lz4", &["-9", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-lz4-hc12.tar.lz4", "lz4", &["-12", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, "-lz4-fast.tar.lz4", "lz4", &["-1", "-c"], &tar, &mut names);
-    try_emit(&opts.out, base, "-lzahc.tar.lz4", "lz4", &["-9", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.zst", "zstd", &["-q", "-T0", "-12", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, "-zstd-ultra.tar.zst", "zstd", &["-q", "-T0", "-19", "--ultra", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-zstd-22.tar.zst", "zstd", &["-q", "-T0", "-22", "--ultra", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.fast.zst", "zstd", &["-q", "-T0", "-1", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.Z", "compress", &["-c"], &tar, &mut names);
-    try_emit(&opts.out, base, "-lzw.tar.Z", "compress", &["-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.sz", "snzip", &["-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-snappy-raw.tar.sz", "snzip", &["-t", "raw", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-snappy-hadoop.tar.sz", "snzip", &["-t", "hadoop-snappy", "-c"], &tar, &mut names);
+    try_emit(&opts.out, base, "-snappy-framing.tar.sz", "snzip", &["-t", "framing", "-c"], &tar, &mut names);
     try_emit(&opts.out, base, ".tar.deflate", "python3", &["-c", DEFLATE_SCRIPT], &tar, &mut names);
-    try_lrzip(&opts.out, base, &tar, &mut names);
+    try_lrzip(&opts.out, base, ".tar.lrz", None, &tar, &mut names);
+    try_lrzip(&opts.out, base, "-lrzip-zpaq.tar.lrz", Some("-z"), &tar, &mut names);
+    try_lrzip(&opts.out, base, "-lrzip-bzip2.tar.lrz", Some("-b"), &tar, &mut names);
+    try_lrzip(&opts.out, base, "-lrzip-gzip.tar.lrz", Some("-g"), &tar, &mut names);
+    try_lrzip(&opts.out, base, "-lrzip-lzo.tar.lrz", Some("-l"), &tar, &mut names);
+    try_lzfse(&opts.out, base, ".tar.lzfse", &tar, &mut names);
+    try_lizard(&opts.out, base, ".tar.lizard", &tar, &mut names);
+    try_rzip(&opts.out, base, ".tar.rz", &tar, &mut names);
 
     println!("==> CPIO variants");
+    try_copy(&opts.out, base, ".cpio", &cpio, &mut names);
     try_emit(&opts.out, base, ".cpio.gz", "gzip", &["-9", "-n", "-c"], &cpio, &mut names);
     try_emit(&opts.out, base, ".cpio.bz2", "bzip2", &["-9", "-c"], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.bz3", "bzip3", &["-b", "8", "-c"], &cpio, &mut names);
     try_emit(&opts.out, base, ".cpio.xz", "xz", &["-T0", "-9", "-c"], &cpio, &mut names);
     try_emit(&opts.out, base, ".cpio.zst", "zstd", &["-q", "-T0", "-12", "-c"], &cpio, &mut names);
     try_emit(&opts.out, base, ".cpio.lz4", "lz4", &["-9", "-c"], &cpio, &mut names);
     try_emit(&opts.out, base, ".cpio.br", "brotli", &["-q", "11", "-c"], &cpio, &mut names);
     try_emit(&opts.out, base, ".cpio.lz", "lzip", &["-9", "-c"], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.lzo", "lzop", &["-9", "-c"], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.lzma", "xz", &["--format=lzma", "-9", "-c"], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.sz", "snzip", &["-c"], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.deflate", "python3", &["-c", DEFLATE_SCRIPT], &cpio, &mut names);
+    try_emit(&opts.out, base, ".cpio.Z", "compress", &["-c"], &cpio, &mut names);
+    try_lrzip(&opts.out, base, ".cpio.lrz", None, &cpio, &mut names);
+    try_lzfse(&opts.out, base, ".cpio.lzfse", &cpio, &mut names);
+    try_lizard(&opts.out, base, ".cpio.lizard", &cpio, &mut names);
+    try_rzip(&opts.out, base, ".cpio.rz", &cpio, &mut names);
 
     println!("==> 7z method variants");
     try_sevenz(&opts.out, base, ".7z", "LZMA2", &[], &tar, &mut names);
-    try_sevenz(&opts.out, base, "-lzma2.7z", "LZMA2", &[], &tar, &mut names);
     try_sevenz(&opts.out, base, "-lzma.7z", "LZMA", &[], &tar, &mut names);
     try_sevenz(&opts.out, base, "-lz77-lzma.7z", "LZMA", &["-md=64m"], &tar, &mut names);
     try_sevenz(&opts.out, base, "-ppmd.7z", "PPMd", &[], &tar, &mut names);
     try_sevenz(&opts.out, base, "-deflate.7z", "Deflate", &[], &tar, &mut names);
+    try_sevenz(&opts.out, base, "-deflate64.7z", "Deflate64", &[], &tar, &mut names);
     try_sevenz(&opts.out, base, "-bzip2.7z", "BZip2", &[], &tar, &mut names);
+    try_sevenz(&opts.out, base, "-store.7z", "Copy", &[], &tar, &mut names);
 
     println!("==> Whole-directory archives");
     try_dir_archive(&opts.out, base, ".zip", "zip", &["-9", "-r", "{OUT}", "{BUNDLE}"], &opts.bundle, &mut names);
-    try_dir_archive(&opts.out, base, ".rar", "rar", &["a", "-r", "-m5", "-ep1", "{OUT}", "{BUNDLE}"], &opts.bundle, &mut names);
-    try_dir_archive(&opts.out, base, ".zpaq", "zpaq", &["a", "{OUT}", "{BUNDLE}", "-m5"], &opts.bundle, &mut names);
+    try_zip_method(&opts.out, base, "-zip-bzip2.zip", "BZip2", &tar, &mut names);
+    try_zip_method(&opts.out, base, "-zip-lzma.zip", "LZMA", &tar, &mut names);
+    try_zip_method(&opts.out, base, "-zip-ppmd.zip", "PPMd", &tar, &mut names);
+    try_zip_method(&opts.out, base, "-zip-deflate64.zip", "Deflate64", &tar, &mut names);
+    try_zip_method(&opts.out, base, "-zip-store.zip", "Copy", &tar, &mut names);
+    try_rar(&opts.out, base, ".rar", "-m5", &opts.bundle, &mut names);
+    try_rar(&opts.out, base, "-rar-m0.rar", "-m0", &opts.bundle, &mut names);
+    try_rar(&opts.out, base, "-rar-m1.rar", "-m1", &opts.bundle, &mut names);
+    try_rar(&opts.out, base, "-rar-m3.rar", "-m3", &opts.bundle, &mut names);
+    try_zpaq(&opts.out, base, ".zpaq", "-m5", &opts.bundle, &mut names);
+    try_zpaq(&opts.out, base, "-zpaq-m0.zpaq", "-m0", &opts.bundle, &mut names);
+    try_zpaq(&opts.out, base, "-zpaq-m1.zpaq", "-m1", &opts.bundle, &mut names);
+    try_zpaq(&opts.out, base, "-zpaq-m3.zpaq", "-m3", &opts.bundle, &mut names);
 
     if let Some(ref image) = opts.bios_image {
         if image.is_file() {

@@ -84,25 +84,34 @@ Chicago-95 / BrainFS bootloader $VERSION - release archives
 ==========================================================
 
 Tar variants:
-  .tar, .tar.gz, .tar.bz2, .tar.bz3 (-bzip3-8m), .tar.br,
-  .tar.xz, .tar.fast.xz, .tar.lzma, .tar.lzma2, .tar.lz, .tar.lzo,
-  .tar.lz4 (-lz4-fast, -lzahc), .tar.zst (-zstd-ultra, fast), .tar.Z
-  (-lzw), .tar.sz (Snappy), .tar.deflate (raw DEFLATE), .tar.lrz
-  (lrzip), plus brotli-q9 variants.
+  .tar, .tar.gz (-gzip-1), .tar.bz2 (-bzip2-1), .tar.bz3, .tar.br
+  (-brotli-q9, -q5, -q0), .tar.xz (-xz-9e, fast), .tar.lzma, .tar.lz
+  (-lzip-1), .tar.lzo, .tar.lz4 (-lz4-hc12, -lz4-fast), .tar.zst
+  (-zstd-ultra, -zstd-22, fast), .tar.Z, .tar.sz (Snappy framing2,
+  -snappy-raw, -snappy-hadoop, -snappy-framing), .tar.deflate (raw
+  DEFLATE), .tar.lrz (-lrzip-zpaq, -bzip2, -gzip, -lzo), .tar.lzfse,
+  .tar.lizard, .tar.rz (rzip).
 
 CPIO variants:
-  .cpio.gz, .cpio.bz2, .cpio.xz, .cpio.zst, .cpio.lz4, .cpio.br, .cpio.lz
+  .cpio, .cpio.gz, .cpio.bz2, .cpio.bz3, .cpio.xz, .cpio.zst,
+  .cpio.lz4, .cpio.br, .cpio.lz, .cpio.lzo, .cpio.lzma, .cpio.sz,
+  .cpio.deflate, .cpio.Z, .cpio.lrz, .cpio.lzfse, .cpio.lizard,
+  .cpio.rz.
 
 7z method variants:
-  .7z, -lzma2.7z, -lzma.7z, -lz77-lzma.7z, -ppmd.7z, -deflate.7z,
-  -bzip2.7z
+  .7z (LZMA2), -lzma.7z, -lz77-lzma.7z, -ppmd.7z, -deflate.7z,
+  -deflate64.7z, -bzip2.7z, -store.7z.
 
-Whole-directory archives: .zip, .rar, .zpaq
+Whole-directory archives: .zip plus -zip-bzip2, -zip-lzma, -zip-ppmd,
+  -zip-deflate64, -zip-store; .rar plus -rar-m0, -m1, -m3; .zpaq plus
+  -zpaq-m0, -m1, -m3.
 Standalone BIOS images: zstd, xz, brotli, lz4 variants.
 
-Missing optional compression tools are skipped with a warning.
-The canonical format catalog is ARCHIVES.md; compare it with the v0.1.5.2
-release assets before adding another codec.
+Each codec/level is emitted once; duplicate aliases are intentionally not
+produced. Missing optional compression tools (lzfse, lizard, rzip, rar,
+zpaq, snzip) are skipped with a warning. The canonical format catalog is
+ARCHIVES.md; compare it with the v0.1.5.2 release assets before adding
+another codec.
 
 Integrity files: SHA256SUMS, B2SUMS (BLAKE2b-512), B3SUMS (BLAKE3),
                  MANIFEST.tsv (size + CRC32 + FNV-1a 64, verify with

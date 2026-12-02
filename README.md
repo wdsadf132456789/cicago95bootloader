@@ -15,25 +15,46 @@ A from-scratch x86_64 bootloader with an integrated kernel, security suite, and 
 
 ## Build
 
-**CMake is required** — you must run `cmake` before `make`. Running `make`
-without configuring CMake first refuses to build.
+The kernel is built first, then CMake assembles the BIOS/UEFI images from
+`kernel/build/kernel.elf`. This non-interactive flow is the same one the
+PKGBUILD uses, so a clean checkout and the package build follow identical
+steps.
 
-**Out-of-source (recommended):**
-
-```bash
-cmake -S . -B build-cmake   # configure once
-make                        # full build; after the stages it asks:
-                            #   "Would you like to compile the kernel now? Y [Yes] N [No]"
-                            #   then confirms with "Are you sure you want to (not) compile
-                            #   the kernel?" before building/skipping
-```
-
-**In-source:**
+**Dependencies (Arch Linux):**
 
 ```bash
-cmake .                     # configure once (replaces this Makefile with CMake's generated one)
-make
+sudo pacman -S --needed base-devel cmake nasm python3 dosfstools mtools \
+    rust b3sum gcc-multilib
 ```
+
+`gcc-multilib` comes from the `multilib` repository (enable it in
+`/etc/pacman.conf`; on derivative distributions enable the equivalent repo).
+
+**Build everything (out-of-source):**
+
+```bash
+make -C kernel -j"$(nproc)"       # builds kernel/build/kernel.elf + kernel.bin
+cmake -S . -B build-cmake -DBUILD_KERNEL=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build-cmake --target all -- -j"$(nproc)"
+```
+
+Artifacts land in `build-cmake/chicago95.bin`, `build-cmake/chicago95-uefi.img`,
+`build-cmake/uefi/BOOTX64.EFI`, `build-cmake/bin/` and `kernel/build/`.
+
+**Build only one boot image** (after the kernel and configure step):
+
+```bash
+cmake --build build-cmake --target chicago95_bios
+cmake --build build-cmake --target chicago95_uefi
+```
+
+**Interactive CMake flow:** configuring with `-DBUILD_KERNEL=ON` makes the
+image targets prompt before compiling the kernel. For scripts and CI prefer
+the explicit `make -C kernel` flow above.
+
+**In-source:** `cmake -S . -B .` then `cmake --build . --target all`. This
+replaces the checked-in `Makefile` with CMake's generated one; use a separate
+build directory if you want to keep it.
 
 **Makefile (original, not required):** the hand-written build is preserved as
 `Makefile.original` and still works standalone:
@@ -43,9 +64,34 @@ make -f Makefile.original && make -f Makefile.original all  # Bootloader
 cd kernel && make clean && make                             # Kernel
 ```
 
-**Toolchain:** `gcc -m32` (stage 2), `gcc -m64 -mcmodel=kernel` (kernel), `nasm -f bin`, `cmake` (required), `python3`, `dd`, `truncate`
+**Toolchain:** `gcc -m32` (stage 2, via `gcc-multilib`), `gcc -m64
+-mcmodel=kernel` (kernel), `nasm -f bin`, `cmake`, `python3`, `dd`,
+`truncate`, `dosfstools`/`mtools` (UEFI FAT image).
 
 The CMake build detects the build machine's PCI devices via `tools/scan_driver.c` and only compiles the wifi/optional drivers that are actually needed — exactly like `make scan && make` in the Makefile flow.
+
+### Build the release archives locally
+
+`PKGBUILD` runs this automatically. To reproduce the same archives from a
+checkout without packaging:
+
+```bash
+make -C kernel -j"$(nproc)"
+cmake -S . -B build-cmake -DBUILD_KERNEL=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build-cmake --target all -- -j"$(nproc)"
+
+gcc -std=c11 -O2 -Wall -Wextra -o build-cmake/release_manifest release_manifest.c
+rustc --edition 2021 -O -o build-cmake/release_archives release_archives.rs
+
+CHICAGO95_HELPER_DIR="$PWD/build-cmake" \
+    bash release.sh "$PWD" "$PWD/build-cmake" "$PWD/release" 0.1.5.2
+```
+
+The archives, `SHA256SUMS`, `B2SUMS`, `B3SUMS` and `MANIFEST.tsv` appear in
+`release/`. Optional AUR codecs (`rar`, `zpaq`, `snzip`, `lzfse`, `lizard`,
+`rzip`) are skipped with a warning when missing; install them with
+`paru -S rar zpaq snzip lzfse lizard rzip` for the complete set. The list of
+core repository tools is in `PKGBUILD`'s `depends`/`makedepends`.
 
 ## Boot Media (BIOS and UEFI)
 
@@ -378,13 +424,29 @@ installs everything under `/usr/share/chicago95`:
 Build it with:
 
 ```bash
-makepkg -s
+makepkg -s --check -f
 ```
 
-The package is compressed with zstd (`.pkg.tar.zst`). Every source is verified
-with `cksum`, `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`, `b2sum`
-(BLAKE2b-512) and `b3sum` (BLAKE3, verified explicitly in `check()` because
-makepkg does not support that array yet).
+`--check` runs the full `check()` (including the explicit BLAKE3
+verification) and `-f` overwrites a previous build. The package is compressed
+with zstd (`.pkg.tar.zst`). Every source is verified with `cksum`, `md5`,
+`sha1`, `sha224`, `sha256`, `sha384`, `sha512`, `b2sum` (BLAKE2b-512) and
+`b3sum` (BLAKE3, verified explicitly in `check()` because makepkg does not
+support that array yet).
+
+A clean clone therefore builds with no manual steps beyond installing the
+declared dependencies:
+
+```bash
+git clone https://github.com/wdsadf132456789/cicago95bootloader.git
+cd cicago95bootloader
+makepkg -s --check -f
+```
+
+Optional AUR codecs are not required: `release_archives` warns and skips any
+missing tool, so the package still builds and installs. Install
+`rar zpaq snzip lzfse lizard rzip` from the AUR to generate the complete
+archive set.
 
 ### Release archive formats
 
@@ -394,17 +456,24 @@ codec. `release.sh` stages a portable tree (sources, docs, kernel, modules,
 stage binaries, UEFI image) and `release_archives.rs` emits every format seen
 there:
 
-- **tar:** `zst` (12/19-ultra/1), `xz` (9/0), `lzma`, `lzma2`, `gz`, `bz2`,
-  `bz3` (8 MiB blocks), `br` (q11/q9), `lz`, `lzo`, `lz4` (hc/fast), `Z`
-  (LZW), `sz` (Snappy), raw `deflate`, `lrz` (lrzip)
-- **cpio:** `gz`, `bz2`, `xz`, `zst`, `lz4`, `br`, `lz`
-- **7z:** LZMA2, LZMA (incl. 64 MiB dictionary), PPMd, Deflate, BZip2
-- **directory archives:** `zip`, `rar`, `zpaq`
+- **tar:** `zst` (12/19-ultra/22/1), `xz` (9/9e/0), `lzma`, `gz` (9/1),
+  `bz2` (9/1), `bz3` (8 MiB blocks), `br` (q11/q9/q5/q0), `lz` (9/1),
+  `lzo`, `lz4` (hc9/hc12/fast), `Z` (LZW), `sz` (Snappy framing2/raw/
+  Hadoop/framing1), raw `deflate`, `lrz` (lrzip LZMA/zpaq/bzip2/gzip/LZO),
+  `lzfse`, `lizard`, `rz`
+- **cpio:** plain, `gz`, `bz2`, `bz3`, `xz`, `zst`, `lz4`, `br`, `lz`,
+  `lzo`, `lzma`, `sz`, `deflate`, `Z`, `lrz`, `lzfse`, `lizard`, `rz`
+- **7z:** LZMA2, LZMA (incl. 64 MiB dictionary), PPMd, Deflate, Deflate64,
+  BZip2, Copy/store
+- **directory archives:** `zip` (deflate plus BZip2/LZMA/PPMd/Deflate64/
+  store methods), `rar` (`-m0/-m1/-m3/-m5`), `zpaq` (`-m0/-m1/-m3/-m5`)
 - **standalone BIOS image:** `zst`, `xz`, `br`, `lz4`
 
-All official Arch repositories cover these except `rar`, `zpaq` and `snzip`,
-which come from the AUR (`paru -S rar zpaq snzip`). The Rust helper skips any
-codec that is not installed, so a plain `makepkg -s` still succeeds.
+Every codec and level is emitted once; byte-identical alias names are not
+produced. All official Arch repositories cover these except `rar`, `zpaq`,
+`snzip`, `lzfse`, `lizard` and `rzip`, which come from the AUR
+(`paru -S rar zpaq snzip lzfse lizard rzip`). The Rust helper skips any codec
+that is not installed, so a plain `makepkg -s` still succeeds.
 
 Each set is accompanied by `SHA256SUMS`, `B2SUMS`, `B3SUMS` and a
 `MANIFEST.tsv` produced by the small C helper (`release_manifest.c`) with

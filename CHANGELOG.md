@@ -5,6 +5,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+- New AUR codecs: LZFSE (`.tar.lzfse`), Lizard (`.tar.lizard`) and rzip
+  (`.tar.rz`), including matching `.cpio` variants.
+- Full CPIO parity: plain `.cpio`, bz3, lzo, lzma, Snappy, raw DEFLATE, LZW,
+  lrzip, LZFSE, Lizard and rzip outputs.
+- Compression-level variants for gzip, bzip2, brotli, xz, lzip, LZ4 and zstd,
+  including zstd `-22 --ultra` and xz `-9e`.
+- Snappy raw, Hadoop-Snappy and framing v1 variants alongside framing2.
+- lrzip backends: zpaq, bzip2, gzip and LZO in addition to the default LZMA.
+- 7z Deflate64 and Copy/store methods; ZIP BZip2, LZMA, PPMd, Deflate64 and
+  store methods; RAR `-m0/-m1/-m3` levels; ZPAQ `-m0/-m1/-m3` levels.
+
+### Changed
+- Removed byte-identical alias archives (`-bzip3-8m`, `-lzma2`, `-lzahc`,
+  `-lzw`) so every emitted format/level appears exactly once.
+- `ARCHIVES.md` and `RELEASE_NOTES.txt` list every current format and explain
+  which codecs are intentionally excluded (for example `lzham`, which has no
+  command-line compressor).
+- PKGBUILD `optdepends` now mentions `lzfse`, `lizard` and `rzip`.
+
 ## [0.1.5.3-5] - 2026-12-01
 
 ### Added

@@ -14,8 +14,9 @@ install=chicago95-bootloader.install
 
 # The installed tree is a complete source+artifact bundle; release.sh needs
 # the compressor binaries to regenerate the full set of release archives.
-# rar, zpaq and snzip are AUR packages (paru -S rar zpaq snzip); the Rust
-# helper skips any missing codec instead of failing the build.
+# rar, zpaq, snzip, lzfse, lizard and rzip are AUR packages
+# (paru -S rar zpaq snzip lzfse lizard rzip); the Rust helper skips any
+# missing codec instead of failing the build.
 depends=('bash' 'coreutils' 'tar' 'cpio' '7zip' 'zstd' 'xz' 'gzip' 'bzip2'
          'bzip3' 'brotli' 'lzip' 'lrzip' 'lzop' 'lz4' 'zip' 'ncompress'
          'python3')
@@ -26,6 +27,9 @@ makedepends=('cmake' 'gcc' 'binutils' 'gcc-multilib' 'nasm' 'python3'
 optdepends=('rar: RAR release archive (AUR)'
             'zpaq: ZPAQ release archive (AUR)'
             'snzip: Snappy .tar.sz release archive (AUR)'
+            'lzfse: LZFSE release archive (AUR)'
+            'lizard: Lizard release archive (AUR)'
+            'rzip: rzip long-distance release archive (AUR)'
             'qemu: boot the generated images in a virtual machine'
             'ovmf: UEFI firmware for qemu'
             'b3sum: verify B3SUMS checksum files'
@@ -52,60 +56,59 @@ source=(
 )
 
 cksums=('1586155101'
-        '389017038'
+        '2230411321'
         '1469126791'
-        '2634762399'
+        '309362134'
         '2679259993'
-        '1237692164')
+        '3951346682')
 md5sums=('df8dddd71b460a537a52e9fb7b501016'
-         '796e15fd7e6563767b04cf27f18fd303'
+         '7d8ab596302cd6b23475da2bcae40eb1'
          '62de608ae17b5f48404faf024d315166'
-         '710f5c392d0a0ae92c979509121f75df'
+         'd33737328579cec3865463fe3b430271'
          'd861e15ff97db75386b2249afa57c83e'
-         'be490060e2fc90377dd053aa2300f69d')
+         '43067688ad66a732001088f2104e22b9')
 sha1sums=('a4b552d203678933c2ab7402f350835f3651faed'
-          '4df927080ac35e023a17bb3c03a1ebf03e2adde1'
+          '5f8b4d637eeacc54e55cb13900f57d93c2e4c413'
           'c8441f9e9111aaeca1220ff5646cbe3560381670'
-          '475b942a18a87141b8f3c9aca0cb412649117704'
+          '0856b84e1b9523d008e2b159c961b7dbb8bd265d'
           '65ca422e5ed157296ac5feaef8ad909dd6948e1c'
-          '21721683df54b1a547facbdfd35a983ed55ef535')
+          'c5af1549975a9e98b404c50fc1fc9df238b55634')
 sha224sums=('16a906fee80d2f928008b4e0c612e619b1a2e4faff2a1a0ffd16eeff'
-            'a83bd983166d517fa673bec09ec90df9b2fd41e177c68b8fd00cdfa0'
+            '5318d83a645d7065cca4d6f81a092b27f5d4b5fb5eaf2874a668b5b6'
             '87e9a0b59e133e3d2978143506bef965c2db2a60a65bc7d078145e32'
-            '5a86143702462c2d547cab7fe631ab2dae4dcc67c5f3db85b06517c7'
+            '27eb55baf09aa122b5263c9960fdd23be5e04140c459b8554e4ed37a'
             'e7eff1e5cc154dc6c4be799d7f1fb52cca3b0eb4433c203bbce4bc31'
-            '36f8564c8a5bae5b443a537753fa160aa8451d710fe2715df3510e0f')
+            'bd87e8ae61827f8f4c6f8f4280872f1e452256d848517e2f671bb234')
 sha256sums=('b64598979e289d9ee1b08b6b4f71fd61f4cf038a3fa0f966e97fbbbdabaeed75'
-            '35728ae473ad29e26285bd18006c1e184507abaebd6000f04154cc52b4716a4f'
+            '42ffd4ae880726161917e6b2c635b9a5ec72cd58c84e6040fac7d42e580767f9'
             '7561e839a86a6ca1e10a06d6af78d56424fe870bdc1e066e5c5f78e3f50ed345'
-            'efeab5037b4a3bbcb4108e6b4f9765334a825e997f1a21344b265b7ac3cc5aba'
+            'f75cbbff2c9d6f24a19c359aa94ce8e1e857087e80c5ce496bc2d28d937b1077'
             'fcfe26239459e9022ab3c5fe509d6dfcdc551b27031cb947eb964d56f5f52a21'
-            '69e64de7fbb32d9aadd11d891aab71d284403c559ad018bd92bc9058dd48f061')
+            '7d0a689869074a8b66d20161fee1a5b6a731750e39a67ee116abbe94b5b684d8')
 sha384sums=('068c0c0cc5315f138318e562e285fc6435fb023aec6400f3ad1eb22a4a66e21d0159697cd74941103559a7b1dbbbb12e'
-            '668e3e4b84e25e21bcdccc119a1580bddb97b202add2657b842210a8fdb700340b5d649f9c86887f413127e2aa7ee4b8'
+            '2f50aa8b35db47d71e528975224f50427fa14ccd3ad32cbf6b5b72e29eff024964d673fe1160859d136f6ee24adaac23'
             '934d1c3e5f57b4488d93146af24cc81e39384b5d200ed96d249b67999b818490b58da45c4dfe67a3c4e6ca860909ff49'
-            '12f43366255cf8aaca0b70f58cb1095e0041fed0c2dd540eb42ed35d15ac2aa57b925870e6bd7fcfb16e4f3c1afef341'
+            '95bb1c1f4ac5681c4e3b55f10e2f47935653c501c20fe9ac2dafba58669ee057c3eec83b164e4eb141fb7ec65a5218a1'
             '8f082f559827ad42beecfa9e437413dad5fb27db942cba213c4ae08ae9136d0b42d5bb624d58a8388cc6f1b2d717dfbc'
-            '2b315e8fb6172c551c4077783c0d2dfc405adb26ec708a6fb85eca05e89758079283a30f79ca4fbd22eb9e6fda840e6d')
+            '2cea5014fd81b6b091894ec29bdadc2b7fdc16c549299edbb275564af6b7cdc05cd3eb507d2a91c6f5fd384ab483cef2')
 sha512sums=('b3fc962cc952bf3a2ea88a1545eb8b259912c3191f8462115fa62ec8c24bfc5aa69b54428da428dfa61c38a1f7012bf414ae9a7ca12f216e97b3c79eb752cc44'
-            '1e86be1124f90ea32af0ae1b34c2a7aa32b9db4aa367a7cf0e3512822cd4c750c9fb19a4a66fa56c6b21d1158497f486602ecc5617bd2cc54087a4939d1afe8c'
+            '586fbf61b14c49b18a86a7e2cb8fedc4fdaa4866bc7e95a44cd615a5b45fa5788e5511dd6180c3adb1683d13ebd056c1b9efa28e96fdcc472eb95e4e42b1379d'
             'e769cc81eb51ea2a76496bc4aacbf7a10f0fccc04f9bc87126db83f77b4d00b8a1c46f197fd36890294d781919d8077b75919d31ebbd4ba817d7e783f5fa16f7'
-            '1c6fb552c3d4fe19aad1eda48ad0e9d8e59211469ec68e48bff5873a4faf7c5a6cc6bf677bdd4a96677666faee09d0554d5fecb9d57a2712db9c20f065c3aa70'
+            'c0a773003afc115f2c63608305b07e653844f3cc7bfab3fd9de5e8812fd9e4d97d4f9b1b8e3302fbfc68b7c3f03a9c48cd683284ba7288a9c271306b0fc622e5'
             'e2370fa550009d24e355bf434efa66d41583881bcd0890c5f226b2c01587762405780b7b4fa4cf45a7422beb6e358036696cb0c0ecc02011c7f9c80c7ca8f950'
-            'bbb791dd18931c8b204829b3f75a8e7b1f0bd6c7afffa21628353fea2ca3fb7abde88be58115130a021fb412d7d9f9bc775f0a68a44a5258893fe533ff13ba3b')
+            '89f02c8db585581edb3997863efae3424da1e6fc69b580dedae751fa85fa044deda765ccf3c3cc4b02992821605a6ef3118b003d2e4bb73414403a9b2cd8438c')
 b2sums=('aa85dcb52df80aeed19b5dcd5f3bf417f237afeb9593bc0cef8b6efc84cb2b8927c5b00041b87db8815630fb20ef507d767c0c4234ab5ae57aa14a978eca25d0'
-        '508bd181ccb0c319274c3420c94afe9c9c63a194623f69a7f7b29fd4e4527b92ff71958b745c4c2d86c9dc4f349346f3c99d08eab5b564d369e50c7ac82baeb9'
+        'f99129cb18c238fbf9babe1c2b85283daaf426ec2df1f5bbab1fcab4ad56524652dff6081bff4893ab8aac1f300030d2be0fc550170e2092a6443179da8c5a00'
         '65061ad399169bf8b53c7ae00225a2160831b46fa792bf97e08c990f461e4326aa3365d7c1924b1337edf18d0702c4543dbf4520b7ce0f254e4f729324d390b7'
-        '4e2d245cc0134c068f473f9870d32ae288b29ca7840a5bb7b0cdfffeacd23544fd0b046a629146ab06d69b5fe199eafe44a0e3e87bd48da6f20d2b095780203f'
+        'ffbf9896d3d3cc6ef4642f7dc4ac01adb1bc8dfbd64e334c26afa49cb9d03dd9e8db1931f4b2bcc518b43607eac92f19e74341f9ba32327fbed5186a73770aa8'
         'e196a0189e3859346ff20d099e2ca0d6d358e8bbc424027e8f6e33ea4e469e3ea6249a1eea3d29ee90bc412b038f339c9b43ff7e9f7bafffcaa78fe0f96b2779'
-        '22228e3a053cb654193303638281d671aa9ac8734fb22c12c02547bc2419cba84e82f74301da2fd8921ae224462054ab014e46086648e21d2407cdb2602f65b0')
-b3sums=(
-        'cd0e5d8de2d0357dda7b1995abd8a991f40747d303116d28c75c04365aea4308'
-        'f270fb951adb8e77b2e465a4e393391beb99dd40e8159db0deb9a909c68f825a'
+        'b9384dfdee33fb4a7011eb881048706436f78717553d83ac7bf1b4a86c934688de4721699ec3708a9996647fd50ba979ab142350414a60c3a4beb7d96ebb8661')
+b3sums=('cd0e5d8de2d0357dda7b1995abd8a991f40747d303116d28c75c04365aea4308'
+        '65f3afce2ee83e94499c1952316a25db8596e94f3aac77a509465a8845a0c823'
         '43d4776a314eb616f9129befc93ce8754b30989946875659e7a1b5b1cd479e89'
-        '26350f92c1fd8e703dc33f6354390a7b5ca9d28467c44f7bdbb0edcd653de52c'
+        'cd2ad8694124a6f186d6cbcb09d4eed341c2a8a3e151bd47f76cedd69e74f717'
         'ba8ca2ede795b983a5360e350aff4cde00e91217f4a2ffcb60679643cc096c3e'
-        'a5b72eed72445e55991f4eecfb04accf2308a3093b9ce3225934f2cc6c3adc7e')
+        'efbb24513f38fe36112a9f280a4d01a4ba5f65da525f4f4189477abdb8ffbacb')
 
 prepare() {
     # Helper files live beside the PKGBUILD; put them in the extracted tree so
