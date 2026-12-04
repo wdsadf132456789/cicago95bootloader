@@ -9,8 +9,10 @@
 # OUT_DIR   destination for archives and checksum files
 # VERSION   release version string used in archive names
 #
-# The compiled helpers (release_manifest, release_archives) are looked up next
-# to this script, or in $CHICAGO95_HELPER_DIR when that is set.
+# The compiled helpers (release_manifest, release_archives) are looked up in
+# CHICAGO95_HELPER_DIR when set, otherwise next to this script. If only the
+# sources are present (for example when running straight from a checkout),
+# they are compiled into a temporary helper directory automatically.
 
 set -euo pipefail
 
@@ -21,13 +23,41 @@ VERSION=${4:?usage: release.sh SRC_DIR BUILD_DIR OUT_DIR VERSION}
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 HELPER_DIR=${CHICAGO95_HELPER_DIR:-$SCRIPT_DIR}
+CLEAN_HELPERS=
 
+find_helper_source() {
+    local name=$1 dir
+    for dir in "$SCRIPT_DIR" "$SCRIPT_DIR/tools"; do
+        if [[ -f "$dir/$name" ]]; then
+            printf '%s\n' "$dir/$name"
+            return 0
+        fi
+    done
+    return 1
+}
+
+need_helpers=0
 for helper in release_manifest release_archives; do
-    if [[ ! -x "$HELPER_DIR/$helper" ]]; then
-        echo "release.sh: missing helper: $HELPER_DIR/$helper" >&2
+    [[ -x "$HELPER_DIR/$helper" ]] || need_helpers=1
+done
+
+if [[ $need_helpers -eq 1 ]]; then
+    manifest_src=$(find_helper_source release_manifest.c || true)
+    archives_src=$(find_helper_source release_archives.rs || true)
+    if [[ -z "$manifest_src" || -z "$archives_src" ]]; then
+        echo "release.sh: missing helper: $HELPER_DIR/release_manifest" >&2
+        echo "release.sh: missing helper: $HELPER_DIR/release_archives" >&2
+        echo "release.sh: build them or set CHICAGO95_HELPER_DIR" >&2
         exit 1
     fi
-done
+    HELPER_DIR=$(mktemp -d "${TMPDIR:-/tmp}/chicago95-helpers.XXXXXX")
+    CLEAN_HELPERS=$HELPER_DIR
+    trap 'rm -rf -- "$CLEAN_HELPERS"' EXIT
+    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra \
+        -o "$HELPER_DIR/release_manifest" "$manifest_src"
+    "${RUSTC:-rustc}" --edition 2021 -O \
+        -o "$HELPER_DIR/release_archives" "$archives_src"
+fi
 
 mkdir -p "$OUT_DIR"
 STAGE="$OUT_DIR/bundle"
@@ -43,6 +73,8 @@ tar -cf - \
     --exclude='./build-cmake' \
     --exclude='./kernel/build' \
     -C "$SRC_DIR" . | tar -xf - -C "$STAGE"
+
+mkdir -p "$STAGE/tools"
 
 mkdir -p "$STAGE/build-cmake" "$STAGE/kernel"
 cp -a "$BUILD_DIR/bin" "$STAGE/build-cmake/"
@@ -70,6 +102,14 @@ Flash with: dd if=<image> of=/dev/sdX bs=4M status=progress conv=fsync
 BETA SOFTWARE - see README.BETA.md before writing anything to real hardware.
 EOF
 fi
+
+echo "==> Clearing previous release archives"
+# Some compressors (lrzip, for example) refuse to overwrite an existing output.
+# OUT_DIR is a dedicated release directory, so remove only files this script
+# generates before rebuilding.
+rm -f -- "$OUT_DIR"/chicago95-* \
+         "$OUT_DIR"/SHA256SUMS "$OUT_DIR"/B2SUMS "$OUT_DIR"/B3SUMS \
+         "$OUT_DIR"/MANIFEST.tsv "$OUT_DIR"/RELEASE_NOTES.txt
 
 echo "==> Building multi-format archives"
 "$HELPER_DIR/release_archives" \

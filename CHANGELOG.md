@@ -25,6 +25,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   command-line compressor).
 - PKGBUILD `optdepends` now mentions `lzfse`, `lizard` and `rzip`.
 
+### Fixed
+- `release.sh` now compiles `release_manifest` and `release_archives` into a
+  temporary helper directory when only their sources are present, so it works
+  directly from a source checkout without prebuilt binaries.
+- `release.sh` clears its previous archive outputs before rebuilding, so a
+  second run into the same directory no longer fails when a compressor such as
+  `lrzip` refuses to overwrite an existing file.
+
 ## [0.1.5.3-5] - 2026-12-01
 
 ### Added
