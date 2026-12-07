@@ -493,4 +493,6 @@ chicago95-release-archives SRC_DIR BUILD_DIR OUT_DIR VERSION
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
+GNU General Public License v3.0 or later (GPL-3.0-or-later). See
+[LICENSE](LICENSE). The “or later” option means a future GPL version, such as
+a GPLv4 if one is published, may also be used.

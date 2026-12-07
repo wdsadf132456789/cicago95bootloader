@@ -28,6 +28,16 @@ static efi_guid_t gEfiConsoleControlProtocolGuid = {
     { 0x8A, 0x1A, 0xB6, 0x63, 0x49, 0xF2, 0x96, 0x0C }
 };
 
+/* ACPI configuration-table GUIDs published by the firmware. */
+static efi_guid_t gEfiAcpi20TableGuid = {
+    0x8868E871U, 0xE4F1, 0x11D3,
+    { 0xBC, 0x22, 0x00, 0x80, 0xC7, 0x3C, 0x88, 0x81 }
+};
+static efi_guid_t gEfiAcpi10TableGuid = {
+    0xEB9D2D30U, 0x2D88, 0x11D3,
+    { 0x9A, 0x16, 0x00, 0x90, 0x27, 0x3F, 0xC1, 0x4D }
+};
+
 #define EFI_SUCCESS            0ULL
 #define EFI_ERROR_MASK         0x8000000000000000ULL
 #define EFI_LOAD_ERROR         (EFI_ERROR_MASK | 1ULL)
@@ -145,6 +155,11 @@ typedef struct {
 } efi_memory_descriptor_t;
 
 typedef struct {
+    efi_guid_t vendor_guid;
+    void *vendor_table;
+} efi_configuration_table_t;
+
+typedef struct {
     uint64_t base;
     uint64_t len;
     uint32_t type;
@@ -183,6 +198,7 @@ _Static_assert(sizeof(efi_table_header_t) == 24, "UEFI table header ABI changed"
 _Static_assert(sizeof(efi_system_table_t) == 120, "UEFI system table ABI changed");
 _Static_assert(sizeof(efi_text_out_t) == 16, "UEFI text output ABI changed");
 _Static_assert(sizeof(efi_memory_descriptor_t) == 40, "UEFI memory descriptor ABI changed");
+_Static_assert(sizeof(efi_configuration_table_t) == 24, "UEFI configuration table ABI changed");
 _Static_assert(sizeof(efi_e820_entry_t) == 24, "E820 entry ABI changed");
 
 static void efi_memset(void *dst, uint8_t value, efi_uintn len) {
@@ -278,6 +294,60 @@ static uint64_t read_le64(const uint8_t *p) {
     return (uint64_t)read_le32(p) | ((uint64_t)read_le32(p + 4) << 32);
 }
 
+static int efi_guid_eq(const efi_guid_t *a, const efi_guid_t *b) {
+    const uint8_t *pa = (const uint8_t *)a;
+    const uint8_t *pb = (const uint8_t *)b;
+    for (efi_uintn i = 0; i < sizeof(*a); i++)
+        if (pa[i] != pb[i]) return 0;
+    return 1;
+}
+
+static int efi_rsdp_valid(const uint8_t *rsdp, efi_uintn available) {
+    static const uint8_t sig[8] = { 'R', 'S', 'D', ' ', 'P', 'T', 'R', ' ' };
+    efi_uintn i;
+    uint8_t sum = 0;
+    uint32_t length;
+
+    if (available < 20) return 0;
+    for (i = 0; i < sizeof(sig); i++)
+        if (rsdp[i] != sig[i]) return 0;
+
+    for (i = 0; i < 20; i++) sum = (uint8_t)(sum + rsdp[i]);
+    if (sum) return 0;
+
+    /* Revision 2+ adds the XSDT pointer and a longer, separately checksummed
+     * record.  Only trust the extended fields when the full record is present. */
+    if (rsdp[15] < 2) return 1;
+    if (available < 36) return 0;
+    length = read_le32(rsdp + 20);
+    if (length < 36 || length > available) return 0;
+    sum = 0;
+    for (i = 0; i < length; i++) sum = (uint8_t)(sum + rsdp[i]);
+    return sum == 0;
+}
+
+static uint64_t efi_find_rsdp(efi_system_table_t *st) {
+    efi_configuration_table_t *tables;
+    uint64_t fallback = 0;
+
+    if (!st || !st->configuration_table) return 0;
+    tables = (efi_configuration_table_t *)st->configuration_table;
+
+    for (efi_uintn i = 0; i < st->number_of_table_entries; i++) {
+        if (!tables[i].vendor_table) continue;
+        if (efi_guid_eq(&tables[i].vendor_guid, &gEfiAcpi20TableGuid)) {
+            if (efi_rsdp_valid((const uint8_t *)tables[i].vendor_table, 128))
+                return (uint64_t)(unsigned long)tables[i].vendor_table;
+            continue;
+        }
+        if (efi_guid_eq(&tables[i].vendor_guid, &gEfiAcpi10TableGuid)) {
+            if (efi_rsdp_valid((const uint8_t *)tables[i].vendor_table, 20))
+                fallback = (uint64_t)(unsigned long)tables[i].vendor_table;
+        }
+    }
+    return fallback;
+}
+
 static int load_kernel_elf(const uint8_t *elf, uint64_t elf_size,
                            uint64_t *entry_out, uint32_t *crc_out) {
     if (elf_size < sizeof(efi_elf64_ehdr_t)) return -1;
@@ -287,14 +357,21 @@ static int load_kernel_elf(const uint8_t *elf, uint64_t elf_size,
     efi_elf64_ehdr_t ehdr;
     efi_memcpy(&ehdr, elf, sizeof(ehdr));
     if (ehdr.type != 2 || ehdr.machine != 0x3E || ehdr.phnum == 0) return -1;
-    if (ehdr.phoff + (uint64_t)ehdr.phnum * ehdr.phentsize > elf_size) return -1;
+    if (ehdr.phentsize < sizeof(efi_elf64_phdr_t)) return -1;
+    if (ehdr.phoff > elf_size) return -1;
+    if ((uint64_t)ehdr.phnum > (elf_size - ehdr.phoff) / ehdr.phentsize)
+        return -1;
+    /* The loader switches to higher-half page tables before jumping. */
+    if (ehdr.entry < 0xFFFFFFFF80000000ULL) return -1;
 
     for (uint16_t i = 0; i < ehdr.phnum; i++) {
         const uint8_t *raw = elf + ehdr.phoff + (uint64_t)i * ehdr.phentsize;
         efi_elf64_phdr_t phdr;
         efi_memcpy(&phdr, raw, sizeof(phdr));
         if (phdr.type != 1) continue;
-        if (phdr.offset + phdr.filesz > elf_size) return -1;
+        if (phdr.offset > elf_size || phdr.filesz > elf_size - phdr.offset)
+            return -1;
+        if (phdr.memsz < phdr.filesz) return -1;
 
         uint64_t destination = phdr.paddr;
         if (destination == 0) {
@@ -302,7 +379,8 @@ static int load_kernel_elf(const uint8_t *elf, uint64_t elf_size,
                 ? phdr.vaddr - 0xFFFFFFFF80000000ULL
                 : phdr.vaddr;
         }
-        if (destination + phdr.memsz > 0x660000ULL) return -1;
+        if (destination < KERNEL_RESERVE_BASE) return -1;
+        if (phdr.memsz > 0x660000ULL - destination) return -1;
 
         efi_memcpy((void *)(unsigned long)destination, elf + phdr.offset,
                    (efi_uintn)phdr.filesz);
@@ -312,7 +390,7 @@ static int load_kernel_elf(const uint8_t *elf, uint64_t elf_size,
     }
 
     *entry_out = ehdr.entry;
-    *crc_out = efi_crc32(elf, 512);
+    *crc_out = efi_crc32(elf, elf_size < 512 ? elf_size : 512);
     return 0;
 }
 
@@ -326,7 +404,8 @@ static uint32_t load_modules(efi_boot_services_t *bs, boot_info_t *bi) {
         uint64_t address = UEFI_LOAD_ADDR + index * UEFI_LOAD_STRIDE;
         boot_module_t *desc;
 
-        if (size < 56) continue;
+        if (count >= BOOT_MODULE_MAX) break;
+        if (size < 56 || size > UEFI_MODULE_PAGES * 4096ULL) continue;
         if (read_le32(src) != MODULE_IMAGE_MAGIC ||
             read_le32(src + 4) != MODULE_IMAGE_VERSION)
             continue;
@@ -526,6 +605,7 @@ efi_status efi_main(void *image_handle, void *system_table_ptr) {
     uint32_t e820_count;
     efi_uintn map_key;
     uint64_t boot_ticks;
+    uint64_t rsdp_addr;
     uint32_t pos = 0;
 
     (void)image_handle;
@@ -535,6 +615,7 @@ efi_status efi_main(void *image_handle, void *system_table_ptr) {
     if (!bs) return EFI_INVALID_PARAMETER;
 
     boot_ticks = efi_rdtsc();
+    rsdp_addr = efi_find_rsdp(system_table);
     efi_puts(con, u"Chicago-95 UEFI loader (embedded payload)\r\n");
 
     /* Reserve every physical range the kernel will occupy before asking
@@ -583,12 +664,14 @@ efi_status efi_main(void *image_handle, void *system_table_ptr) {
     bi->version = BOOT_INFO_VERSION;
     bi->flags = BOOT_FLAG_KERNEL_VALID | BOOT_FLAG_E820;
     if (module_count) bi->flags |= BOOT_FLAG_MODULES;
+    if (rsdp_addr) bi->flags |= BOOT_FLAG_ACPI;
     bi->e820_addr = E820_MAP_PHYS;
     bi->e820_count = e820_count;
     bi->kernel_entry = kernel_entry;
     bi->kernel_crc = kernel_crc;
     bi->module_count = module_count;
     bi->module_list = (uint64_t)(unsigned long)&bi->modules;
+    bi->rsdp_addr = rsdp_addr;
     bi->boot_ticks = efi_rdtsc() - boot_ticks;
 
     {
@@ -611,13 +694,21 @@ efi_status efi_main(void *image_handle, void *system_table_ptr) {
 
     efi_request_text_mode(bs);
     efi_puts(con, u"Starting Chicago-95 kernel...\r\n");
-    map_key = final_memory_map_key(bs);
     /* No boot-service or protocol calls may happen between the final
-     * GetMemoryMap and ExitBootServices or the map key becomes stale. */
+     * GetMemoryMap and ExitBootServices or the map key becomes stale.  A
+     * failed ExitBootServices can mean firmware changed the map, so fetch a
+     * fresh key and retry a bounded number of times. */
     {
-        efi_status status = bs->exit_boot_services(image_handle, map_key);
-        if (status != EFI_SUCCESS)
+        efi_status status = EFI_LOAD_ERROR;
+        for (uint32_t attempt = 0; attempt < 4; attempt++) {
+            map_key = final_memory_map_key(bs);
+            status = bs->exit_boot_services(image_handle, map_key);
+            if (status == EFI_SUCCESS) break;
+        }
+        if (status != EFI_SUCCESS) {
+            efi_puts(con, u"ExitBootServices failed\r\n");
             return status;
+        }
     }
 
     setup_page_tables(page_tables_phys);

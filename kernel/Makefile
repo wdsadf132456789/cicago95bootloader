@@ -6,8 +6,13 @@ LD = ld
 OBJCOPY = objcopy
 
 ASFLAGS = -f elf64
+OPTFLAGS = -O3 -march=x86-64 -mtune=generic -pipe -fomit-frame-pointer -funroll-loops -fpeel-loops \
+           -ftree-vectorize -ftree-slp-vectorize -fweb -frename-registers -fivopts -fipa-cp-clone \
+           -fsplit-loops -funswitch-loops -floop-interchange -floop-strip-mine -floop-block \
+           -fgraphite-identity -fmerge-all-constants -fmodulo-sched -fmodulo-sched-allow-regmoves \
+           -fno-semantic-interposition -fno-plt
 CFLAGS = -m64 -mcmodel=kernel -ffreestanding -fno-pie -fno-stack-protector -nostdlib -nostdinc \
-         -I. -c -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+         -I. -c $(OPTFLAGS) -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
 LDFLAGS = -T linker.ld -nostdlib -static
 
 BUILD = build

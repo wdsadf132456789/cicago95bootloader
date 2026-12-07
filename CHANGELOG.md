@@ -23,9 +23,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - `ARCHIVES.md` and `RELEASE_NOTES.txt` list every current format and explain
   which codecs are intentionally excluded (for example `lzham`, which has no
   command-line compressor).
-- PKGBUILD `optdepends` now mentions `lzfse`, `lizard` and `rzip`.
+- PKGBUILD now lists the codec/tooling packages it actually needs as real
+  `depends`/`makedepends` (including `lzfse`, `lizard` and `rzip`), rather
+  than hiding them in `optdepends`.
+- Relicensed the project from MIT to GPL-3.0-or-later. The “or later” option
+  also permits a future GPLv4 if one is published.
+- GCC builds now use `-O3` with a broad set of aggressive optimization flags,
+  and the release helper is compiled with equivalent optimized settings.
 
 ### Fixed
+- UEFI loader now discovers the ACPI RSDP through the firmware configuration
+  table and publishes it in `boot_info_t` (legacy BIOS fallback still works).
+  It also validates ELF/module ranges more strictly, caps module descriptors at
+  `BOOT_MODULE_MAX`, rejects kernel segments outside the reserved image window,
+  and retries `ExitBootServices` with a fresh memory-map key if firmware
+  invalidates the first one.
 - `release.sh` now compiles `release_manifest` and `release_archives` into a
   temporary helper directory when only their sources are present, so it works
   directly from a source checkout without prebuilt binaries.

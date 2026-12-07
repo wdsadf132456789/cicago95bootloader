@@ -24,9 +24,10 @@ set(SRC "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # -mstackrealign keeps SSE stack slots aligned after the protected/long-mode
 # transitions; otherwise GCC's 32-bit movaps assumptions can #GP in stage2.
-set(CFLAGS_32 -m32 -ffreestanding -fno-pie -fno-stack-protector -nostdlib -nostdinc -I${SRC}/include -c -O2 -Wall -mstackrealign)
-set(CFLAGS_64 -m64 -ffreestanding -fno-pie -fno-stack-protector -nostdlib -nostdinc -I${SRC}/include -I${SRC}/stage3 -c -O2 -Wall)
-set(UEFI_CFLAGS -m64 -mabi=ms -ffreestanding -fno-pie -fno-stack-protector -fno-builtin -fshort-wchar -fno-ident -nostdinc -I${SRC}/include -c -O2 -Wall -Wextra -Wno-unused-parameter)
+set(OPTFLAGS -O3 -march=x86-64 -mtune=generic -pipe -fomit-frame-pointer -funroll-loops -fpeel-loops -ftree-vectorize -ftree-slp-vectorize -fweb -frename-registers -fivopts -fipa-cp-clone -fsplit-loops -funswitch-loops -floop-interchange -floop-strip-mine -floop-block -fgraphite-identity -fmerge-all-constants -fmodulo-sched -fmodulo-sched-allow-regmoves -fno-semantic-interposition -fno-plt)
+set(CFLAGS_32 -m32 -ffreestanding -fno-pie -fno-stack-protector -nostdlib -nostdinc -I${SRC}/include -c ${OPTFLAGS} -Wall -mstackrealign)
+set(CFLAGS_64 -m64 -ffreestanding -fno-pie -fno-stack-protector -nostdlib -nostdinc -I${SRC}/include -I${SRC}/stage3 -c ${OPTFLAGS} -Wall)
+set(UEFI_CFLAGS -m64 -mabi=ms -ffreestanding -fno-pie -fno-stack-protector -fno-builtin -fshort-wchar -fno-ident -nostdinc -I${SRC}/include -c ${OPTFLAGS} -Wall -Wextra -Wno-unused-parameter)
 
 add_custom_command(
     OUTPUT "${BIN_DIR}/stage1.bin"
@@ -130,7 +131,7 @@ set(DEFAULT_OPT_C
 set(STAGE2_C ${CORE_STAGE2_C} ${DEFAULT_OPT_C})
 set(_scan_bin "${CMAKE_BINARY_DIR}/scan_driver")
 execute_process(
-    COMMAND ${GCC} -O2 -Wall "${SRC}/tools/scan_driver.c" -o "${_scan_bin}"
+    COMMAND ${GCC} -O3 -march=x86-64 -mtune=generic -pipe -fomit-frame-pointer -funroll-loops -fpeel-loops -ftree-vectorize -ftree-slp-vectorize -fweb -frename-registers -fivopts -fipa-cp-clone -fsplit-loops -funswitch-loops -floop-interchange -floop-strip-mine -floop-block -fgraphite-identity -Wall "${SRC}/tools/scan_driver.c" -o "${_scan_bin}"
     RESULT_VARIABLE _scan_rc
 )
 if(_scan_rc EQUAL 0)

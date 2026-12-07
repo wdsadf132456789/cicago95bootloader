@@ -53,9 +53,16 @@ if [[ $need_helpers -eq 1 ]]; then
     HELPER_DIR=$(mktemp -d "${TMPDIR:-/tmp}/chicago95-helpers.XXXXXX")
     CLEAN_HELPERS=$HELPER_DIR
     trap 'rm -rf -- "$CLEAN_HELPERS"' EXIT
-    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra \
-        -o "$HELPER_DIR/release_manifest" "$manifest_src"
-    "${RUSTC:-rustc}" --edition 2021 -O \
+    "${CC:-cc}" -std=c11 -O3 -march=x86-64 -mtune=generic -pipe \
+        -fomit-frame-pointer -funroll-loops -fpeel-loops \
+        -ftree-vectorize -ftree-slp-vectorize -fweb -frename-registers \
+        -fivopts -fipa-cp-clone -fsplit-loops -funswitch-loops \
+        -floop-interchange -floop-strip-mine -floop-block \
+        -fgraphite-identity -fmerge-all-constants -fmodulo-sched \
+        -fmodulo-sched-allow-regmoves -fno-semantic-interposition -fno-plt \
+        -Wall -Wextra -o "$HELPER_DIR/release_manifest" "$manifest_src"
+    "${RUSTC:-rustc}" --edition 2021 -C opt-level=3 -C target-cpu=x86-64 \
+        -C codegen-units=1 -C strip=symbols \
         -o "$HELPER_DIR/release_archives" "$archives_src"
 fi
 
